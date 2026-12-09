@@ -202,7 +202,9 @@ function buildRoom() {
   <div class="card" data-card="steel"><h3>Steel</h3>${MINI("steel")}
     ${fCombo("truss_tube", "Truss tube (deep x wide, in)", ["Auto", ...D.tube_sizes], LEN, "e.g. 4x2")}
     ${fCombo("truss_mm", "Truss tube wall (mm)", ["Auto", "1.5", "2"], NUM, "e.g. 1.6")}<div class="hint blue" id="trussHint"></div>
+    ${fSel("purlin_type", "Purlin type", ["Tube", "C channel"])}
     ${fCombo("purlin_tube", "Purlin tube (deep x wide, in)", D.tube_sizes, LEN, "e.g. 4x2")}
+    ${fCombo("purlin_ch", "Purlin C channel web (in)", D.pc_webs || ["3", "4", "5", "6"], NUM, "e.g. 8")}<div class="hint">C channel purlin: lips 0.5, flanges 2, web as chosen (3 in = 0.5+2+3+2+0.5 in). Priced as the wall C channel of that size. Tube wall (mm) is for tube purlins only.</div>
     ${fIn("joint", "Truss joint at column (in)", NUM, "Gable and triangle trusses: the top tube's lowest inches merged into the bottom tube at the column. 0 = sits on it. Blank = 1.")}
     ${fIn("col_mm", "Column pipe wall (mm)", NUM)}
     ${fIn("purlin_mm", "Purlin tube wall (mm)", NUM)}
@@ -281,6 +283,7 @@ const FIELD_FOC = {
   truss_tube: T(3, "joint", null, "Truss joint at the column"), truss_mm: T(3, "joint", null, "Truss joint at the column"),
   joint: T(3, "joint", null, "Truss joint at the column"), col_mm: T(3, "joint", null, "Truss joint at the column"),
   brace_mm: T(3, "truss", null, "Truss"),
+  purlin_type: T(3, "joint", null, "Purlin at the column joint"), purlin_ch: T(3, "joint", null, "Purlin at the column joint"),
   purlin_tube: T(1, null, null, "Roof framing"), purlin_mm: T(1, null, null, "Roof framing"),
   purlin: T(1, null, null, "Roof framing"), extra_eave: T(1, null, null, "Roof framing"),
   bays: T(1, null, null, "Roof framing (columns)"), parts: T(0, "room", null, "Floor plan"),

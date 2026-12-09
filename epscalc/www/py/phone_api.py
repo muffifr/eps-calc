@@ -45,7 +45,7 @@ def defaults():
     f = dict(span="12", length="34", roof="Gable", ss_truss="Auto", high="Back", joint="1", eave="9'-3\"", ridge="10'", overhang="1'", roof_len="",
              thick="2",
              thick_p="", thick_r="", vert="C channel", win_type="C channel", truss_tube="Auto", truss_mm="Auto",
-             purlin_tube="3x1.5", col_mm="1.5", purlin_mm="1.5", brace_mm="1.5",
+             purlin_tube="3x1.5", purlin_type="Tube", purlin_ch="3", col_mm="1.5", purlin_mm="1.5", brace_mm="1.5",
              w_front=E.WALL_TYPES[0], w_back=E.WALL_TYPES[0], w_left=E.WALL_TYPES[0], w_right=E.WALL_TYPES[0],
              bays="14, 10, 10", parts="14", purlin="Full length", extra_eave=True, gutter=True, carry=True,
              margin="5%", spare="1")
@@ -54,7 +54,7 @@ def defaults():
                            tube_sizes=E.TUBE_SIZES, door_types=E.DOOR_TYPES, hinges=E.HINGES, swings=E.SWINGS,
                            quote_cfg=E.QUOTE_CFG, quote_points=E.QUOTE_POINTS, version=E.VERSION_TXT, version_full=E.APP_VERSION,
                            margin=E.QUOTE_MARGIN, round_to=E.QUOTE_ROUND, kg_rate=E.PIPE_RATE_KG,
-                           ss_types=E.SS_TRUSS_TYPES, area_modes=E.AREA_MODES))
+                           ss_types=E.SS_TRUSS_TYPES, pc_webs=E.PC_WEBS, area_modes=E.AREA_MODES))
 
 
 LAST = {}                                          # last good room: p, res, layout

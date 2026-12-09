@@ -25,7 +25,7 @@ MAX_BAY = 15.0                   # ft, columns along the length at most 15 ft ap
 MAX_SPAN = 35.0                  # ft, longest truss without any extra support: no columns inside the span
 EDGE_OFF = 0.5          # ft, edge purlin offset inward from the wall line: 6 in standard
 CUT_OVER_IN = 10        # in, a cut end roof sheet needs this much over the end column
-APP_VERSION = "24.0.1"  # x.y.z, the same as epscalc/__init__.py (tools/release.py changes both)
+APP_VERSION = "24.0.2"  # x.y.z, the same as epscalc/__init__.py (tools/release.py changes both)
 VERSION_TXT = re.sub(r"(\.0)+$", "", APP_VERSION)    # shown in the window title and on every PDF page: "24", "24.0.1"
 _HERE = os.path.dirname(os.path.abspath(__file__))
 # The user's files: in the laptop app folder's "data" folder (never replaced by an update); next to this file when it
@@ -74,6 +74,14 @@ CH_IN = 50 / 25.4       # in, channel and frame strip width in the elevations (5
 # drawings all come from the same shapes. Truss coordinates in inches: x from the
 # left (or low) column face, y up from the underside of the bottom tube.
 # ----------------------------------------------------------------------------
+PC_LIP, PC_FLANGE = 0.5, 2.0   # in, C channel purlin: lip and flange; only the web changes with the size
+PC_TH = 1.5                    # mm, sheet thickness drawn for the C channel purlin
+
+
+def pc_name(web):
+    return f"C channel {web:g} in ({PC_LIP:g}+{PC_FLANGE:g}+{web:g}+{PC_FLANGE:g}+{PC_LIP:g})"
+
+
 GT_MERGE = 1.0          # in, the lowest 1 in of the top tube is merged into the bottom tube at the column
 GT_BRACE = 1.5          # in, default brace size; the brace is square, as wide as the truss tube (3x1.5 -> 1.5x1.5)
 GT_SMALL = 15.0         # ft, gable spans up to this: chord, two top tubes and the centre post only
@@ -561,6 +569,11 @@ def compute(p):
     tt_user, mm_user = p.get("truss_tube"), p.get("truss_mm")         # None = Auto (the span rule)
     td, tw_ = tt_user or GABLE_TUBE[:2]
     pd, pw_ = p.get("purlin_tube", (3.0, 1.5))
+    pc_web = p.get("purlin_ch", 3.0) if p.get("purlin_type", "Tube") == "C channel" else None   # C channel purlin: web (in)
+    if pc_web is not None:
+        if pc_web < 2 or pc_web > 12:
+            raise ValueError("Purlin C channel web: 2 to 12 in.")
+        pd, pw_ = pc_web, PC_FLANGE                  # deep = the web, wide = the flange
     mm_col, mm_tr = p.get("col_mm", 1.5), mm_user or GABLE_TUBE[2]       # tube wall thickness, mm
     mm_pu, mm_br = p.get("purlin_mm", 1.5), p.get("brace_mm", 1.5)
     vert_u = p["vert"] == "U"
@@ -960,9 +973,19 @@ def compute(p):
         purlin_len = L - 0.5
     purlin_total = purlins * purlin_len
     tube_p = f"{pd:g}x{pw_:g} x {mm_pu:g} mm"
+    if pc_web is not None:
+        tube_p = pc_name(pc_web)
+        ch_add(f"C Channel {pc_web:g} in", "purlins",
+               [x_ for x_, n_ in purlin_pcs.items() for _ in range(n_)] if purlin_pcs else [purlin_len * 12] * purlins,
+               "roof", "purlins")
     same_tube = tube_t == tube_p
     roof_tube_len = cl((truss_total + purlin_total) / 20)
-    if t2t:
+    if pc_web is not None:
+        notes.append(f"Purlins: {tube_p}, priced as the wall C channel {pc_web:g} in. Web square to the slope, flanges on the "
+                     f"truss and under the roof sheet, open side facing up the slope (to the ridge), as is usual for C purlins: "
+                     f"the roof load then twists it less. " + (f"Welded between the trusses, top flush with the truss top."
+                     if t2t else f"The truss sits {pd / math.cos(ang):.2f} in (the web, measured plumb) below the column top."))
+    elif t2t:
         notes.append(f"Purlins truss to truss: the truss top is flush with the column top and touches the roof; purlins "
                      f"{pd:g}x{pw_:g} are welded between the trusses, top flush with the truss top, turned to the slope. "
                      f"Each piece = bay less the {tw_:g} in truss tube width. Truss tube {tube_t}, purlin tube {tube_p}.")
@@ -1031,10 +1054,15 @@ def compute(p):
                   f"{truss_how}; {purl_how}"))
     else:
         R.append(("row", f"Truss tube {tube_t}", f"{cl(truss_total / 20) * 20} running ft ({cl(truss_total / 20)} lengths)", truss_how))
-        R.append(("row", f"Purlin tube {tube_p}", f"{cl(purlin_total / 20) * 20} running ft ({cl(purlin_total / 20)} lengths)", purl_how))
-    for x_, n_ in sorted(purlin_pcs.items(), reverse=True):
-        R.append(("row", f"Purlin {pd:g}x{pw_:g}, {fin(x_)} long", f"{n_} pcs", "cut to fit between the trusses"))
-    if purlin_pcs:
+        if pc_web is None:
+            R.append(("row", f"Purlin tube {tube_p}", f"{cl(purlin_total / 20) * 20} running ft ({cl(purlin_total / 20)} lengths)", purl_how))
+        else:
+            R.append(("row", f"Purlin {tube_p}", f"{nice(round(purlin_total, 1))} running ft",
+                      f"{purl_how}; counted and priced in the C channel {pc_web:g} in lines above"))
+    p_nm = f"{pd:g}x{pw_:g}"
+    for x_, n_ in (sorted(purlin_pcs.items(), reverse=True) if pc_web is None else []):
+        R.append(("row", f"Purlin {p_nm}, {fin(x_)} long", f"{n_} pcs", "cut to fit between the trusses"))
+    if purlin_pcs and pc_web is None:
         R.append(("sub", f"Purlin pieces total", f"{purlin_total:.1f} ft",
                   f"{sum(purlin_pcs.values())} pcs, cut from the purlin tube above"))
     if brace_total > 0:
@@ -1078,7 +1106,7 @@ def compute(p):
                          f"column (needs {CUT_OVER_IN} in), so it goes in the middle of {'each slope' if gable else 'the slope'}, "
                          f"resting on the purlins.")
     layout = dict(L=L, S=S, bays=bays, ys=ys, parts=parts, ov=ov, bounds=bounds, cols=cols,
-                  hi_front=hi_front, hi_wall=hi_wall, lo_wall=lo_wall,
+                  hi_front=hi_front, hi_wall=hi_wall, lo_wall=lo_wall, purlin_c=pc_web,
                   sec_purlins=[((S - y) if hi_front else y, k) for y, k in pl],
                   doors=doors_l, windows=wins_l, gable=gable,
                   t=t, tube=tube, trusses=trs, purlin_lines=pl, t2t=p.get("t2t", False),
@@ -1108,7 +1136,8 @@ def compute(p):
     for mat, use, pcs in chan:
         add(mat, "ft", "len", f"{use}: {pieces_txt(pcs)}", sum(pcs) / 12)
     add(f"Tube {tube_t}", "ft", "tube", "truss", truss_total)
-    add(f"Tube {tube_p}", "ft", "tube", "purlins", purlin_total)
+    if pc_web is None:
+        add(f"Tube {tube_p}", "ft", "tube", "purlins", purlin_total)
     add(f"Tube {brace_t}", "ft", "tube", "truss braces", brace_total)
     add("Door Frame (bent)", "ft", "exact", ", ".join(f"door {i + 1}: {f:g}" for i, f in enumerate(frame_each)), frame_total)
     leaves = sum(d["leaves"] for d in doors_l if d["type"] == "panel")
@@ -1928,11 +1957,20 @@ def draw_section(cv, lay):
     p_st = dict(fill="", outline=PAL["purlin"], width=1.5, dash=(3, 2)) if t2t else \
         dict(fill=PAL["purlin"], outline=PAL["purlin_o"])     # truss to truss: purlin beside the truss, dashed
 
-    def purlin(x, y, up=True):                     # 4 corners of a purlin sitting square on the slope at (x, y)
+    pcw = lay.get("purlin_c")
+
+    def purlins(x, y, up=True):                    # the purlin sitting square on the slope at (x, y): a list of polygons
         u = (math.cos(ang), math.sin(ang) * (1 if up else -1))
         n = (-u[1], u[0])
-        a, b = (x - pw / 2 * u[0], y - pw / 2 * u[1]), (x + pw / 2 * u[0], y + pw / 2 * u[1])
-        return [a, b, (b[0] + pd * n[0], b[1] + pd * n[1]), (a[0] + pd * n[0], a[1] + pd * n[1])]
+        P = lambda s_, n_: (x + s_ * u[0] + n_ * n[0], y + s_ * u[1] + n_ * n[1])
+        h = pw / 2
+        if not pcw:                                # tube
+            return [[P(-h, 0), P(h, 0), P(h, pd), P(-h, pd)]]
+        th = max(PC_TH / 25.4, 0.1)
+        k = 1 if up else -1                        # C channel: web on the low side, open side facing up the slope
+        rect = lambda s0, s1, n0, n1: [P(k * s0, n0), P(k * s1, n0), P(k * s1, n1), P(k * s0, n1)]
+        return [rect(-h, -h + th, 0, pd), rect(-h, h, 0, th), rect(-h, h, pd - th, pd),
+                rect(h - th, h, 0, PC_LIP), rect(h - th, h, pd - PC_LIP, pd)]
     if gable:
         R = lambda x: eave + rise * (1 - abs(x - S / 2) / (S / 2))
     else:
@@ -1997,8 +2035,8 @@ def draw_section(cv, lay):
     _truss_members(cv, g, lambda x, y: (X(col + x), Y(hb + y)))
     for yf, _ in lay["sec_purlins"]:
         x = yf * 12
-        pts_ = purlin(x, R(x) - pdv, up=(not gable) or x < S / 2)
-        cv.create_polygon(*[c for p_ in pts_ for c in (X(p_[0]), Y(p_[1]))], **p_st)
+        for pts_ in purlins(x, R(x) - pdv, up=(not gable) or x < S / 2):
+            cv.create_polygon(*[c for p_ in pts_ for c in (X(p_[0]), Y(p_[1]))], **p_st)
     xs_ = [-ov] + ([S / 2] if gable else []) + [S + ov]
     tr_ = lay["tr"]
     pts = [(X(x), Y(R(x) + tr_)) for x in xs_] + [(X(x), Y(R(x))) for x in reversed(xs_)]
@@ -2030,9 +2068,10 @@ def draw_section(cv, lay):
     _truss_members(cv, g, Z, clip)
     for yf, _ in lay["sec_purlins"]:
         x = yf * 12 - col
-        pp = _clip_box(purlin(x, _top_at(g, x) - pdv + drop), clip)
-        if len(pp) >= 3:
-            cv.create_polygon(*[c for p_ in pp for c in Z(*p_)], **p_st)
+        for pp in purlins(x, _top_at(g, x) - pdv + drop):
+            pp = _clip_box(pp, clip)
+            if len(pp) >= 3:
+                cv.create_polygon(*[c for p_ in pp for c in Z(*p_)], **p_st)
     xl = Z(-col, 0)[0] - 14
     xg = Z(xr, 0)[0] + 12
     extline(cv, xl - 4, Z(0, 0)[1], Z(0, 0)[0], Z(0, 0)[1])
@@ -2069,7 +2108,9 @@ def draw_section(cv, lay):
         notes_d.append(f"Truss top flush with the column top and the roof. Purlins (dashed) welded between the trusses, "
                        f"top flush, turned to the slope ({pd:g} in square, {pdv:.2f} in plumb).")
     else:
-        notes_d.append(f"Purlin turned to the slope: {pd:g} in square to it, {pdv:.2f} in plumb.")
+        notes_d.append(f"Purlin C channel {pd:g} in ({PC_LIP:g}+{PC_FLANGE:g}+{pd:g}+{PC_FLANGE:g}+{PC_LIP:g}): web square to "
+                       f"the slope ({pdv:.2f} in plumb), open side facing up the slope." if pcw else
+                       f"Purlin turned to the slope: {pd:g} in square to it, {pdv:.2f} in plumb.")
     cv.create_text(dx0 + 8, box_b - 6, anchor="sw", text="\n".join(notes_d), font=F_SMALL, fill=C_TXT, width=dw - 16)
     # second detail: the ridge, or the high column of a single slope
     bx = dx0 + dw + dgap
@@ -2104,9 +2145,10 @@ def draw_section(cv, lay):
         xa = Z2(w + col, 0)[0] + 14
         extline(cv, Z2(w, top_w)[0], Z2(w, top_w)[1], xa + 4, Z2(w, top_w)[1])
         for yf, _ in lay["sec_purlins"]:
-            pp = _clip_box(purlin(yf * 12 - col, _top_at(g, yf * 12 - col) - pdv + drop), clip2)
-            if len(pp) >= 3:
-                cv.create_polygon(*[c for p_ in pp for c in Z2(*p_)], **p_st)
+            for pp in purlins(yf * 12 - col, _top_at(g, yf * 12 - col) - pdv + drop):
+                pp = _clip_box(pp, clip2)
+                if len(pp) >= 3:
+                    cv.create_polygon(*[c for p_ in pp for c in Z2(*p_)], **p_st)
         if drop:
             extline(cv, Z2(w, top_w + pdv)[0], Z2(w, top_w + pdv)[1], xa + 4, Z2(w, top_w + pdv)[1])
             dim(cv, xa, Z2(0, top_w)[1], xa, Z2(0, top_w + pdv)[1], f'{pdv:.2f}" plumb', side=1)
@@ -2552,6 +2594,7 @@ def page_frame(pg, title, sub, n, total):
 # ----------------------------------------------------------------------------
 WALL_TYPES = ["Panel wall", "Existing brick wall", "Open (no wall)"]
 TUBE_SIZES = ["3x1.5", "4x2", "4x1.5", "3x2"]
+PC_WEBS = ["3", "4", "5", "6"]                 # C channel purlin web sizes offered (any can be typed)
 DOOR_TYPES = ["Frame only", "1 leaf door", "2 leaf door"]
 HINGES = ["Auto", "Left", "Right"]
 SWINGS = ["Inside", "Outside"]
@@ -3181,7 +3224,7 @@ def room_points(p, lay):
     out.append(("roof", f'{lay["tr"]:g}" EPS roof panels, {roof}, ridge {fmt(lay["ridge"])}, {fmt(lay["ov"])} overhang'))
     out.append(("structure", f"{lay['n_cols']} columns {lay['tube']:g}x{lay['tube']:g} x {p.get('col_mm', 1.5):g} mm pipe, "
                              f"{lay['n_truss']} trusses {lay['truss_lbl']} tube, {lay['n_purlins']} purlins "
-                             f"{lay['purlin_lbl']} tube"))
+                             f"{lay['purlin_lbl']}" + ("" if lay.get("purlin_c") else " tube")))
     if lay["parts"]:
         n_ = len(lay["parts"])
         out.append(("partition", f'{n_} no., {lay["tp"]:g}" EPS panel, at ' +
@@ -4023,7 +4066,9 @@ class App(tk.Tk):
         self.thint = ttk.Label(left, text="", foreground="#777", font=("Segoe UI", 8), wraplength=300)
         self.thint.grid(row=r, column=0, columnspan=2, sticky="w")
         r += 1
+        r = self.combo(left, r, "Purlin type", "purlin_type", ["Tube", "C channel"], "Tube")
         r = self.combo_edit(left, r, "Purlin tube (deep x wide, in)", "purlin_tube", TUBE_SIZES, "3x1.5")
+        r = self.combo_edit(left, r, "Purlin C channel web (in)", "purlin_ch", PC_WEBS, "3")
         r = self.entry(left, r, "Column pipe wall (mm)", "col_mm", "1.5", mode="num")
         r = self.entry(left, r, "Purlin tube wall (mm)", "purlin_mm", "1.5", mode="num")
         r = self.entry(left, r, "Truss joint at column (in)", "joint", "1", "Gable and triangle trusses: how much of the top tube is merged into the bottom tube at the column. 0 = top tube sits on the bottom tube. Blank = 1.", mode="num")
@@ -4248,6 +4293,9 @@ class App(tk.Tk):
             thick_r=parse_in(g["thick_r"].get()) if g["thick_r"].get().strip() else None,
             truss_tube=self.field("truss_tube", "Truss tube", auto_or(parse_tube)),
             purlin_tube=self.field("purlin_tube", "Purlin tube", parse_tube),
+            purlin_type=g["purlin_type"].get() if "purlin_type" in g else "Tube",
+            purlin_ch=(self.field("purlin_ch", "Purlin C channel web", parse_in)
+                       if "purlin_ch" in g and g["purlin_ch"].get().strip() else 3.0),
             col_mm=self.field("col_mm", "Column pipe wall", parse_mm),
             truss_mm=self.field("truss_mm", "Truss tube wall", auto_or(parse_mm)),
             purlin_mm=self.field("purlin_mm", "Purlin tube wall", parse_mm),
