@@ -42,7 +42,7 @@ class _Open:                                       # just enough of a doors / wi
 
 
 def defaults():
-    f = dict(span="12", length="34", roof="Gable", ss_truss="Auto", eave="9'-3\"", ridge="10'", overhang="1'", roof_len="",
+    f = dict(span="12", length="34", roof="Gable", ss_truss="Auto", high="Back", joint="1", eave="9'-3\"", ridge="10'", overhang="1'", roof_len="",
              thick="2",
              thick_p="", thick_r="", vert="C channel", win_type="C channel", truss_tube="Auto", truss_mm="Auto",
              purlin_tube="3x1.5", col_mm="1.5", purlin_mm="1.5", brace_mm="1.5",
@@ -431,4 +431,4 @@ def drawing(i):
           lambda c: E.draw_elev(c, lay, "end")][i]
     cv = PC.PCanvas(PHONE_W, _height(i, lay))
     fn(cv)
-    return json.dumps([DRAWINGS[i], PC.SvgOut(cv).svg()])
+    return json.dumps([DRAWINGS[i], PC.SvgOut(cv).svg(), cv.marks])

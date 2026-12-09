@@ -25,7 +25,7 @@ const LS = DESK ? {
   },
 } : localStorage;
 const UPDATE_URL = "https://github.com/muffifr/eps-calc/releases/latest/download/version.json";
-let SET = { update_url: UPDATE_URL, check_on_start: true };   // update settings (saved as eps_settings)
+let SET = { update_url: UPDATE_URL, check_on_start: true, minis: true };   // update settings (saved as eps_settings)
 let START_PID = null;
 const vtuple = v => (String(v || "0").match(/\d+/g) || ["0"]).slice(0, 4).map(Number);
 const newer = (a, b) => { const x = vtuple(a), y = vtuple(b); for (let i = 0; i < Math.max(x.length, y.length); i++) {
@@ -181,41 +181,43 @@ function fChk(key, label) {
 }
 function buildRoom() {
   const W = D.wall_types;
-  $("#tab-room").innerHTML = `<div class="rin"><div class="rcol">
-  <div class="card"><h3>Size and roof</h3>
+  $("#tab-room").innerHTML = `${DESK ? "" : `<label class="chk minisw"><input type="checkbox" id="miniOn" ${SET.minis ? "checked" : ""}>Small drawings in each section</label>`}<div class="rin"><div class="rcol">
+  <div class="card" data-card="size"><h3>Size and roof</h3>${MINI("size")}
     ${fIn("span", "Span (ft)")}${fIn("length", "Length (ft)")}
     ${fSel("roof", "Roof type", ["Gable", "Single slope"])}
     ${fSel("ss_truss", "Single-slope truss", D.ss_types)}<div class="hint">Auto: one tube up to 15 ft, two tubes beyond. Triangle: like half a gable truss.</div>
+    ${fSel("high", "High side (single slope)", ["Back", "Front"])}<div class="hint">Which long wall is the tall one. The roof falls to the other side.</div>
     ${fIn("eave", "Eave height", LEN, "Column height. Examples: 9.25 &nbsp; 9'3 &nbsp; 9'-3\"")}
     ${fIn("ridge", "Ridge height (blank = auto)")}<div class="hint blue" id="ridgeHint"></div>
     ${fIn("overhang", "Overhang (blank = auto)", LEN, "Blank = auto: 1 ft if length x span is over 500 sq ft, else 6 in")}
     ${fIn("roof_len", "Roof sheet length (blank = auto)", LEN, "Blank = auto: slope length + overhang at each eave, rounded up to the next inch")}
   </div>
-  <div class="card"><h3>Panels</h3>
+  <div class="card" data-card="panels"><h3>Panels</h3>${MINI("panels")}
     ${fIn("thick", "Wall panel thickness (in)", NUM, "U channel is as wide as the panel, C channel is 1 in wider")}
     ${fIn("thick_p", "Partition thickness (in)", NUM, "Blank = same as the walls")}
     ${fIn("thick_r", "Roof panel thickness (in)", NUM, "Blank = same as the walls")}
     ${fSel("vert", "Wall vertical channel", ["C channel", "U channel"])}
     ${fSel("win_type", "Window frame channel", ["C channel", "U channel"])}
   </div>
-  <div class="card"><h3>Steel</h3>
+  <div class="card" data-card="steel"><h3>Steel</h3>${MINI("steel")}
     ${fCombo("truss_tube", "Truss tube (deep x wide, in)", ["Auto", ...D.tube_sizes], LEN, "e.g. 4x2")}
     ${fCombo("truss_mm", "Truss tube wall (mm)", ["Auto", "1.5", "2"], NUM, "e.g. 1.6")}<div class="hint blue" id="trussHint"></div>
     ${fCombo("purlin_tube", "Purlin tube (deep x wide, in)", D.tube_sizes, LEN, "e.g. 4x2")}
+    ${fIn("joint", "Truss joint at column (in)", NUM, "Gable and triangle trusses: the top tube's lowest inches merged into the bottom tube at the column. 0 = sits on it. Blank = 1.")}
     ${fIn("col_mm", "Column pipe wall (mm)", NUM)}
     ${fIn("purlin_mm", "Purlin tube wall (mm)", NUM)}
     ${fIn("brace_mm", "Brace tube wall (mm)", NUM, "Braces of gable, triangle and two-tube trusses. Brace size = truss tube width.")}
   </div></div><div class="rcol">
-  <div class="card"><h3>Walls (front is the bottom of the plan)</h3>
+  <div class="card" data-card="walls"><h3>Walls (front is the bottom of the plan)</h3>${MINI("walls")}
     ${fSel("w_front", "Front wall", W)}${fSel("w_back", "Back wall", W)}${fSel("w_left", "Left wall", W)}${fSel("w_right", "Right wall", W)}
     ${fIn("bays", "Bay lengths along length", LEN, "Comma separated. Blank = equal bays of 15 ft or less")}
     ${fIn("parts", "Partition positions (ft)", LEN, "Distance from the left end. Comma separated. Blank = none")}
   </div>
-  <div class="card"><h3>Doors</h3><div id="doors"></div>
+  <div class="card" data-card="doors"><h3>Doors</h3>${MINI("doors")}<div id="doors"></div>
     <button class="btn alt sm" id="addDoor">+ Add door</button></div>
-  <div class="card"><h3>Windows</h3><div id="wins"></div>
+  <div class="card" data-card="wins"><h3>Windows</h3>${MINI("wins")}<div id="wins"></div>
     <button class="btn alt sm" id="addWin">+ Add window</button></div>
-  <div class="card"><h3>Options</h3>
+  <div class="card" data-card="opts"><h3>Options</h3>${MINI("opts")}
     ${fSel("purlin", "Purlins", ["Full length", "Truss to truss"])}
     ${fChk("extra_eave", "Purlins at the roof edges (instead of wall U channel)")}
     ${fChk("gutter", "Rain gutter required")}
@@ -226,6 +228,7 @@ function buildRoom() {
   <div class="btns phoneonly"><button class="btn red" id="clearAll">Clear all</button></div></div></div>
   ${DESK ? `<div class="rside"><div class="card dmini"><div class="dmbar"><button class="dbtn sm" id="mPrev" title="Previous drawing">&#9664;</button>
     <div id="mTitle"></div><button class="dbtn sm" id="mNext" title="Next drawing">&#9654;</button>
+    <button class="dbtn sm" id="mPin" title="Keep this drawing (stop following the box you are in)">&#128204;</button>
     <button class="btn alt sm" id="mBig">Bigger view</button></div><div id="mpic"></div></div>
     <div class="card mlive"><div class="mlh"><h3>Materials (live)</h3><button class="btn alt sm" id="mAll">Full list</button></div><div id="rmat"></div></div></div>` : ""}`;
   $("#tab-room").querySelectorAll("[data-combo]").forEach(el => el.addEventListener("change", () => {
@@ -244,14 +247,103 @@ function buildRoom() {
   $("#addWin").onclick = () => { S.windows.push([...D.new_window]); drawOpenings(); recalcSoon(); };
   $("#clearAll").onclick = clearAll;
   if (DESK) {
-    $("#mPrev").onclick = () => { dPage = (dPage + NPAGES - 1) % NPAGES; drawSide(); };
-    $("#mNext").onclick = () => { dPage = (dPage + 1) % NPAGES; drawSide(); };
+    $("#mPrev").onclick = () => { dPage = (dPage + NPAGES - 1) % NPAGES; FOC = null; drawSide(); };
+    $("#mNext").onclick = () => { dPage = (dPage + 1) % NPAGES; FOC = null; drawSide(); };
+    $("#mPin").onclick = () => { PIN = !PIN; $("#mPin").classList.toggle("on", PIN); drawSide(); };
+    $("#mPin").classList.toggle("on", PIN);
     $("#mBig").onclick = () => showTab("draw");
     $("#mpic").onclick = () => showTab("draw");
     $("#mAll").onclick = () => showTab("mat");
   }
+  $("#tab-room").addEventListener("focusin", e => followFocus(e.target));
+  $("#tab-room").addEventListener("change", e => { if (e.target.dataset.o) followFocus(e.target); });
+  if (!DESK) {
+    $("#miniOn").onchange = e => { SET.minis = e.target.checked; saveSet(); drawMinis(); };
+    $("#tab-room").addEventListener("click", e => {
+      const m = e.target.closest(".cmini");
+      if (m && m.dataset.page !== undefined) { dPage = +m.dataset.page; showTab("draw"); }
+    });
+  }
   drawOpenings();
 }
+// ---- the small drawing that follows the box you are working in
+let FOC = null, PIN = false;
+const CARDFOC = {};                      // phone: what each section's small drawing shows now
+const T = (page, view, hl, label) => ({ page, view, hl, label });
+const FIELD_FOC = {
+  span: T(0, "room", null, "Floor plan"), length: T(0, "room", null, "Floor plan"),
+  roof: T(3, "section", null, "Cross section"), ss_truss: T(3, "section", null, "Cross section"),
+  high: T(3, "section", null, "Cross section"), eave: T(3, "section", null, "Cross section"),
+  ridge: T(3, "section", null, "Cross section"), overhang: T(1, null, null, "Roof framing"),
+  roof_len: T(2, null, null, "Roof panels"), thick_r: T(2, null, null, "Roof panels"),
+  thick: T(4, null, null, "Long walls"), vert: T(4, null, null, "Long walls"), win_type: T(4, null, null, "Long walls"),
+  thick_p: T(5, null, null, "End walls and partitions"),
+  truss_tube: T(3, "joint", null, "Truss joint at the column"), truss_mm: T(3, "joint", null, "Truss joint at the column"),
+  joint: T(3, "joint", null, "Truss joint at the column"), col_mm: T(3, "joint", null, "Truss joint at the column"),
+  brace_mm: T(3, "truss", null, "Truss"),
+  purlin_tube: T(1, null, null, "Roof framing"), purlin_mm: T(1, null, null, "Roof framing"),
+  purlin: T(1, null, null, "Roof framing"), extra_eave: T(1, null, null, "Roof framing"),
+  bays: T(1, null, null, "Roof framing (columns)"), parts: T(0, "room", null, "Floor plan"),
+};
+for (const w of ["front", "back", "left", "right"])
+  FIELD_FOC["w_" + w] = T(0, "room", "wall:" + w, `Floor plan, ${w} wall`);
+const CARD_DEF = { size: "roof", panels: "thick", steel: "joint", walls: "span", opts: "purlin" };
+function openingFoc(kind, i) {            // a door or window row: its wall, zoomed, the opening outlined
+  const row = S[kind][i]; if (!row) return null;
+  const wall = row[kind === "doors" ? 3 : 2], long = wall === "front" || wall === "back";
+  const tag = (kind === "doors" ? "door:" : "win:") + (i + 1);
+  return T(long ? 4 : 5, "wall:" + wall, tag, `${wall[0].toUpperCase() + wall.slice(1)} wall, ${kind === "doors" ? "door" : "window"} ${i + 1}`);
+}
+function focOf(el) {
+  if (el.dataset.o) return openingFoc(el.dataset.o, +el.dataset.i);
+  const k = el.dataset.k || el.dataset.combo || (el.closest("[id^=o-]") || {}).id?.slice(2);
+  return FIELD_FOC[k] || null;
+}
+function cardFoc(card) {
+  if (CARDFOC[card]) return CARDFOC[card];
+  if (card === "doors") return S.doors.length ? openingFoc("doors", 0) : T(4, null, null, "Long walls");
+  if (card === "wins") return S.windows.length ? openingFoc("windows", 0) : T(4, null, null, "Long walls");
+  return FIELD_FOC[CARD_DEF[card]];
+}
+function followFocus(el) {
+  const t = focOf(el); if (!t) return;
+  if (DESK) { if (PIN) return; FOC = t; dPage = t.page; drawSide(); return; }
+  const card = el.closest("[data-card]"); if (!card) return;
+  CARDFOC[card.dataset.card] = t; drawMinis(card.dataset.card);
+}
+function MINI(card) { return DESK ? "" : `<div class="cmini" data-mini="${card}"></div>`; }
+function pageOf(i) { if (!dCache[i]) dCache[i] = JSON.parse(API.drawing(i)); return dCache[i]; }
+function focusSvg(t, aspect) {             // the drawing, zoomed to t.view (kept at the box's shape), t.hl outlined
+  const [name, svg, marks] = pageOf(t.page);
+  const m = (marks || {}), v = t.view && m[t.view], h = t.hl && m[t.hl];
+  let out = svg;
+  if (h) out = out.replace("</svg>", `<rect x="${h[0] - 4}" y="${h[1] - 4}" width="${h[2] - h[0] + 8}" height="${h[3] - h[1] + 8}" rx="5" fill="#f39c1222" stroke="#e67e22" stroke-width="3"/></svg>`);
+  if (v) {
+    let [x0, y0, x1, y1] = v;
+    if (h) { x0 = Math.min(x0, h[0] - 8); y0 = Math.min(y0, h[1] - 8); x1 = Math.max(x1, h[2] + 8); y1 = Math.max(y1, h[3] + 8); }
+    const cut = `M-9999 -9999H19999V19999H-9999Z M${x0 - 6} ${y0 - 6}V${y1 + 6}H${x1 + 6}V${y0 - 6}Z`;
+    out = out.replace("</svg>", `<path d="${cut}" fill="#ffffff" fill-rule="evenodd"/></svg>`);
+    let w = x1 - x0, hh = y1 - y0;
+    if (w / hh < aspect) { const nw = hh * aspect; x0 -= (nw - w) / 2; w = nw; } else { const nh = w / aspect; y0 -= (nh - hh) / 2; hh = nh; }
+    out = out.replace(/viewBox="[^"]*"/, `viewBox="${x0.toFixed(1)} ${y0.toFixed(1)} ${w.toFixed(1)} ${hh.toFixed(1)}"`);
+  }
+  return [name, out, !!(v || h)];
+}
+function drawMinis(only) {                 // phone: a small drawing at the top of each section
+  if (DESK) return;
+  document.querySelectorAll(".cmini").forEach(el => {
+    const card = el.dataset.mini;
+    if (only && card !== only) return;
+    if (!SET.minis || !R || !R.ok) { el.innerHTML = ""; el.classList.add("off"); return; }
+    el.classList.remove("off");
+    const t = cardFoc(card); if (!t) { el.innerHTML = ""; return; }
+    const [name, svg] = focusSvg(t, (el.clientWidth || 360) / Math.max(60, (el.clientHeight || 190) - 20));
+    el.dataset.page = t.page;
+    el.innerHTML = svg + `<div class="cmt">${esc(t.label)}</div>`;
+  });
+}
+let miniTimer = null;
+function drawMinisSoon() { clearTimeout(miniTimer); miniTimer = setTimeout(() => drawMinis(), 350); }
 function clearAll() {
   ask("Clear all", `<p>Clear all entered sizes and dimensions?${DESK ? " (Undo can bring them back.)" : ""}</p>`, "Clear", () => {
     for (const k of SIZE_KEYS) S.fields[k] = "";
@@ -271,10 +363,10 @@ function drawSide() {                    // laptop Room page: the drawing and th
     $("#mTitle").textContent = "Drawing"; $("#mpic").innerHTML = `<div class="err" style="margin:8px">${esc(R.error)}</div>`;
     $("#rmat").innerHTML = ""; return;
   }
-  if (!dCache[dPage]) dCache[dPage] = JSON.parse(API.drawing(dPage));
-  const [name, svg] = dCache[dPage];
-  $("#mTitle").innerHTML = `${esc(name)}<small>${dPage + 1} of ${NPAGES}</small>`;
-  $("#mpic").innerHTML = svg;
+  const pic = $("#mpic"), t = FOC && FOC.page === dPage ? FOC : null;
+  const [name, svg, zoomed] = t ? focusSvg(t, (pic.clientWidth || 420) / (pic.clientHeight || 300)) : [...pageOf(dPage).slice(0, 2), false];
+  $("#mTitle").innerHTML = `${esc(t ? t.label : name)}<small>${t && zoomed ? name + " (zoomed), " : ""}${dPage + 1} of ${NPAGES}${PIN ? " · pinned" : ""}</small>`;
+  pic.innerHTML = svg;
   const warn = R.notes.filter(n => n.startsWith("WARNING"));
   $("#rmat").innerHTML = (warn.length ? `<div class="notes">${warn.map(n => `<p class="w">${esc(n)}</p>`).join("")}</div>` : "") +
     `<div class="ml">${R.rows.map(([k, it, q]) => `<div class="r ${k}"><div class="it">${esc(it)}</div><div class="q">${esc(q)}</div></div>`).join("")}</div>`;
@@ -315,6 +407,7 @@ function recalc() {
   dCache = {};
   if (document.body.classList.contains("drawing")) drawPage();
   drawSide();
+  drawMinisSoon();
   record();
   recost(true);
   drawPdf();
@@ -948,7 +1041,7 @@ function stepHist(k) {
   undoState(); showTab("room");
   if (key && $("#" + key)) $("#" + key).focus();
 }
-const NUDGE = { span: "len", length: "len", eave: "len", ridge: "len", overhang: "len", roof_len: "len", bays: "len", parts: "len",
+const NUDGE = { joint: "num",  span: "len", length: "len", eave: "len", ridge: "len", overhang: "len", roof_len: "len", bays: "len", parts: "len",
   thick: "num", thick_p: "num", thick_r: "num", col_mm: "num", purlin_mm: "num", brace_mm: "num", spare: "int" };
 function nudgeKey(e) {
   const el = e.target;

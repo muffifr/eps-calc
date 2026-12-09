@@ -32,6 +32,12 @@ class _Var:
 
 StringVar = BooleanVar = IntVar = DoubleVar = _Var
 
+# Tk's constants used by the drawing code (as in the real tkinter: plain strings)
+FIRST, LAST, BOTH, NONE = "first", "last", "both", "none"
+ARC, PIESLICE, CHORD = "arc", "pieslice", "chord"
+N, S, E, W, NW, NE, SW, SE, CENTER = "n", "s", "e", "w", "nw", "ne", "sw", "se", "center"
+LEFT, RIGHT, TOP, BOTTOM, X, Y = "left", "right", "top", "bottom", "x", "y"
+
 
 def __getattr__(name):
     if not name[:1].isupper():

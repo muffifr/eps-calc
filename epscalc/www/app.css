@@ -234,3 +234,14 @@ body.desk { display: grid; grid-template-columns: 178px minmax(0, 1fr); grid-tem
 #offBar { position: absolute; left: 0; right: 0; top: 0; z-index: 30; background: #b42318; color: #fff; padding: 8px 14px; font-weight: 600; }
 .desk #tab-upd > * { max-width: 760px; }
 .desk nav#tabs button[data-t="upd"] { margin-top: auto; }
+/* v24.0.1: the small drawing that follows the box you are in */
+.desk #mPin.on { background: #e67e22; color: #fff; border-color: #e67e22; }
+.cmini { height: 190px; margin: 2px 0 10px; border: 1px solid #dfe5ec; border-radius: 8px; background: #fff;
+  position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+.cmini.off, .cmini:empty { display: none; }
+.cmini { flex-direction: column; }
+.cmini svg { width: 100%; flex: 1 1 auto; min-height: 0; }
+.cmini .cmt { flex: 0 0 auto; align-self: stretch; font-size: 11.5px; color: #1b5e86; background: #eef4fa;
+  padding: 2px 8px; font-weight: 600; border-top: 1px solid #dfe5ec; }
+.minisw { padding: 4px 2px 8px; font-size: 13.5px; color: #44515e; }
+.desk .minisw { display: none; }

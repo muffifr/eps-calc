@@ -54,6 +54,7 @@ class PCanvas:
         self.items = []                            # (type, coords, options)
         self.export = export
         self.sc_cap = None                         # shared scale of stacked plan views (PDF)
+        self.marks = {}                            # named parts of the drawing (see E.mark)
 
     # ---- Tk canvas calls used by the drawing code
     def winfo_width(self):

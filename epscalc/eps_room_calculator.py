@@ -25,7 +25,7 @@ MAX_BAY = 15.0                   # ft, columns along the length at most 15 ft ap
 MAX_SPAN = 35.0                  # ft, longest truss without any extra support: no columns inside the span
 EDGE_OFF = 0.5          # ft, edge purlin offset inward from the wall line: 6 in standard
 CUT_OVER_IN = 10        # in, a cut end roof sheet needs this much over the end column
-APP_VERSION = "24.0.0"  # x.y.z, the same as epscalc/__init__.py (tools/release.py changes both)
+APP_VERSION = "24.0.1"  # x.y.z, the same as epscalc/__init__.py (tools/release.py changes both)
 VERSION_TXT = re.sub(r"(\.0)+$", "", APP_VERSION)    # shown in the window title and on every PDF page: "24", "24.0.1"
 _HERE = os.path.dirname(os.path.abspath(__file__))
 # The user's files: in the laptop app folder's "data" folder (never replaced by an update); next to this file when it
@@ -221,6 +221,12 @@ def _bay_brace(xa, xb, top, bot, down, width):
     return (poly, u) if len(poly) >= 3 else None
 
 
+def _merge_txt(merge):
+    if merge <= 1e-9:
+        return "the top tube sits on the bottom tube (nothing merged)"
+    return f"the top tube's lowest {merge:g} in merged into the bottom tube"
+
+
 def ss_depth(d, ang):
     """Overall height of the single-slope two-tube truss: 12 in, more if needed so the verticals between the
     tubes are at least as high as the tube is deep (4 in tube: 4 in verticals), rounded up to 1/2 in."""
@@ -228,7 +234,7 @@ def ss_depth(d, ang):
     return max(SS_DEPTH, math.ceil((2 * dv + d) * 2 - 1e-6) / 2)
 
 
-def truss_geom(kind, w, ang, d, big=False, depth=SS_DEPTH, brace=GT_BRACE):
+def truss_geom(kind, w, ang, d, big=False, depth=SS_DEPTH, brace=GT_BRACE, merge=GT_MERGE):
     """kind 'gable' (w = column face to column face, ang = roof angle, d = tube depth),
     'beam' (one tube, single slope), 'double' (two parallel tubes, single slope) or
     'tri' (single-slope triangle: bottom tube, top tube along the roof, post at the high column).
@@ -236,11 +242,11 @@ def truss_geom(kind, w, ang, d, big=False, depth=SS_DEPTH, brace=GT_BRACE):
     ta, ca = math.tan(ang), math.cos(ang)
     dv = d / ca                                  # depth of a sloping tube, measured plumb
     M = []                                       # (mark, name, size, polygon, axis)
-    g = dict(kind=kind, w=w, ang=ang, d=d, dv=dv, big=big)
+    g = dict(kind=kind, w=w, ang=ang, d=d, dv=dv, big=big, merge=merge)
     if kind in ("gable", "tri"):
         gab = kind == "gable"
         half = w / 2 if gab else w               # tri: like one half of a gable, the post at the high column
-        joint = d - GT_MERGE + dv                # the top tube's lowest 1 in is merged into the bottom tube
+        joint = d - merge + dv                   # the top tube's lowest inch (or merge in) is merged into the bottom tube
         yt = (lambda x: joint + ta * min(x, w - x)) if gab else (lambda x: joint + ta * x)
         yu = lambda x: yt(x) - dv                          # its underside
         xm = (d - yu(0)) / ta if yu(0) < d and ta > 0 else 0.0
@@ -530,6 +536,12 @@ def compute(p):
     notes = []
     S, gable = p["span"], p["gable"]
     eave, ridge, m = p["eave"], p["ridge"], p["margin"]
+    hi_front = (not gable) and p.get("high", "back") == "front"    # single slope: which long wall is the high one
+    hi_wall, lo_wall = ("front", "back") if hi_front else ("back", "front")
+    merge = p.get("joint")
+    merge = GT_MERGE if merge is None else merge
+    if merge < 0:
+        raise ValueError("Truss joint at the column: 0 or more inches.")
     if S <= 0 or p["length"] <= 0:
         raise ValueError("Span and length must be greater than zero.")
     if ridge < eave:
@@ -598,7 +610,7 @@ def compute(p):
     def col_h(y):                                  # column height at distance y from the front wall
         if gable:
             return eave + rise * (1 - abs(y - S / 2) / (S / 2))
-        return eave + rise * y / S
+        return eave + rise * ((S - y) if hi_front else y) / S
 
     # ---- doors and windows over a column: warn in red, draw the opening red, keep calculating
     for kind, lst in (("Door", p["doors"]), ("Window", p["windows"])):
@@ -675,7 +687,7 @@ def compute(p):
     elev = []
     # order: the gable (sloped) end walls and partitions first, so their tall offcuts are in the store before the
     # long walls; then the long walls (same height together; single slope: the taller back wall first)
-    long_order = ["front", "back"] if gable else ["back", "front"]
+    long_order = ["front", "back"] if gable else [hi_wall, lo_wall]
     jobs = ([("wall", "left", None)] + [("part", None, i) for i in range(1, len(parts) + 1)]
             + [("wall", "right", None)] + [("wall", k, None) for k in long_order])
     names = {"front": ("Front long wall", "F"), "back": ("Back long wall", "B"),
@@ -693,7 +705,7 @@ def compute(p):
             is_long = key in ("front", "back")
             width, lines = (L_in, long_lines) if is_long else (S_in, end_lines)
             if is_long:
-                hh = (eave if (key == "front" or gable) else ridge) * 12
+                hh = (eave if (key == lo_wall or gable) else ridge) * 12
                 top, breaks = (lambda x, hh=hh: hh), []
             else:
                 hh = ridge * 12
@@ -844,10 +856,8 @@ def compute(p):
     frame_total = sum(frame_each)
 
     for i, w in enumerate(wins_l, 1):
-        if w["wall"] == "front":
-            wall_top = eave
-        elif w["wall"] == "back":
-            wall_top = eave if gable else ridge
+        if w["wall"] in ("front", "back"):
+            wall_top = ridge if w["wall"] == hi_wall else eave
         else:
             wall_top = min(col_h(w["pos"]), col_h(w["pos"] + w["w"]))
         if w["sill"] + w["h"] > wall_top - 0.1 + 1e-9:
@@ -866,13 +876,16 @@ def compute(p):
     brace_t = f"{tw_:g}x{tw_:g} x {mm_br:g} mm"                # brace as wide as the truss tube
     col_t = f"{tube:g}x{tube:g} x {mm_col:g} mm"
     sk = None if gable else ss_kind(S, p.get("ss_truss", "Auto"))
+    _jd = td if gable else (tt_user or truss_auto(S, gable, sk))[0]
+    if (gable or sk == "tri") and merge > _jd + 1e-9:
+        raise ValueError(f"Truss joint at the column: at most the tube depth ({_jd:g} in).")
     auto_t = truss_auto(S, gable, sk)
     if gable:
         ang = math.atan2(rise_in, S * 12 / 2)
         big = S > GT_SMALL + 1e-9
-        truss = truss_geom("gable", w_in, ang, td, big=big, brace=tw_)
+        truss = truss_geom("gable", w_in, ang, td, big=big, brace=tw_, merge=merge)
         txt = (f"Gable truss, span {fmt(S)}: bottom tube, two top tubes and a centre post in {tube_t}; the tubes merge "
-               f"at the column (joint {fin(truss['joint'])}: the top tube's lowest {GT_MERGE:g} in merged into the bottom tube, "
+               f"at the column (joint {fin(truss['joint'])}: {_merge_txt(merge)}, "
                f"top tube cut level for {fin(truss['xm'])}).")
         if big:
             nd = sum(1 for m_ in truss["members"] if m_[0].startswith("D"))
@@ -896,10 +909,10 @@ def compute(p):
                          f"(ends cut {math.degrees(ang):.1f} deg).")
         elif sk == "tri":
             big = S > GT_SMALL / 2 + 1e-9
-            truss = truss_geom("tri", w_in, ang, d_, big=big, brace=w_)
+            truss = truss_geom("tri", w_in, ang, d_, big=big, brace=w_, merge=merge)
             txt = (f"Single slope, span {fmt(S)}: triangle truss in {tube_t}: level bottom tube, top tube along the roof "
                    f"and a post at the high column ({fin(truss['top'] - d_)} high). The tubes merge at the low column "
-                   f"(joint {fin(truss['joint'])}: the top tube's lowest {GT_MERGE:g} in merged into the bottom tube, "
+                   f"(joint {fin(truss['joint'])}: {_merge_txt(merge)}, "
                    f"top tube cut level for {fin(truss['xm'])}).")
             if big:
                 nd = sum(1 for m_ in truss["members"] if m_[0].startswith("D"))
@@ -1065,6 +1078,8 @@ def compute(p):
                          f"column (needs {CUT_OVER_IN} in), so it goes in the middle of {'each slope' if gable else 'the slope'}, "
                          f"resting on the purlins.")
     layout = dict(L=L, S=S, bays=bays, ys=ys, parts=parts, ov=ov, bounds=bounds, cols=cols,
+                  hi_front=hi_front, hi_wall=hi_wall, lo_wall=lo_wall,
+                  sec_purlins=[((S - y) if hi_front else y, k) for y, k in pl],
                   doors=doors_l, windows=wins_l, gable=gable,
                   t=t, tube=tube, trusses=trs, purlin_lines=pl, t2t=p.get("t2t", False),
                   n_truss=n_truss, n_purlins=purlins, n_cols=len(cols),
@@ -1285,6 +1300,59 @@ def _cap(cv, sc):
     return sc
 
 
+SLOPE_C = "#c0392b"
+
+
+def mark(cv, key, x0, y0, x1, y1):
+    """Remember where a part of the drawing is (phone / laptop screens zoom the small drawing to it).
+    Only the phone canvas keeps marks; the Tk canvas and the PDF ignore them."""
+    m = getattr(cv, "marks", None)
+    if m is not None:
+        m[key] = [round(min(x0, x1), 1), round(min(y0, y1), 1), round(max(x0, x1), 1), round(max(y0, y1), 1)]
+
+
+def slope_txt(lay):
+    """One heading line: which way the roof falls."""
+    if lay["gable"]:
+        return "Gable roof: ridge along the middle, water runs off at the front and the back."
+    return (f"Single slope: high side at the {lay['hi_wall']} ({fmt(lay['ridge'])}), "
+            f"water runs off at the {lay['lo_wall']} ({fmt(lay['eave'])}).")
+
+
+def slope_x(lay):
+    """Distance along the length (ft) for the slope arrow: the middle of the widest stretch between columns
+    and partitions (so it does not sit on a column line)."""
+    cuts = sorted(set([0.0, lay["L"]] + list(lay["parts"]) + list(lay["bounds"]) + list(lay["trusses"])))
+    opens = [o["pos"] + o["w"] / 2 for o in lay["doors"] + lay["windows"] if o["wall"] in ("front", "back")]
+    best = max(zip(cuts[:-1], cuts[1:]),          # keep clear of doors and windows on the long walls, then the widest
+               key=lambda ab: (round(min([abs((ab[0] + ab[1]) / 2 - c) for c in opens] or [99]), 0) >= 4,
+                               ab[1] - ab[0]))
+    return (best[0] + best[1]) / 2
+
+
+def slope_arrows(cv, lay, X, Y, xft=None, label=True):
+    """Red arrows on a plan view (front at the bottom): from the high side down to the low side."""
+    S = lay["S"]
+    x = X(slope_x(lay) if xft is None else xft)
+    sc = abs(Y(0) - Y(1))
+    if lay["gable"]:
+        runs = [(S * 0.75, -1), (S * 0.25, 1)]           # back half falls to the back (up the page), front half down
+    else:
+        runs = [(S / 2, -1 if lay.get("hi_front") else 1)]
+    for yc_ft, dirn in runs:
+        yc = Y(yc_ft)
+        half = max(14, min(34, S * sc * (0.18 if lay["gable"] else 0.3)))
+        cv.create_line(x, yc - dirn * half, x, yc + dirn * half, arrow=tk.LAST, fill=SLOPE_C, width=2,
+                       arrowshape=(12, 14, 5))
+        if label:
+            cv.create_text(x + 9, yc, anchor="w", text="slope", fill=SLOPE_C, font=F_TXT_B)
+            if not lay["gable"]:
+                cv.create_text(x, yc - dirn * (half + 4), anchor="s" if dirn > 0 else "n", text="high",
+                               fill=SLOPE_C, font=F_TXT)
+                cv.create_text(x, yc + dirn * (half + 4), anchor="n" if dirn > 0 else "s", text="low",
+                               fill=SLOPE_C, font=F_TXT)
+
+
 def draw_plan(cv, lay):
     sz = start_drawing(cv, lay)
     if not sz:
@@ -1292,7 +1360,7 @@ def draw_plan(cv, lay):
     W, H = sz
     L, S, ov = lay["L"], lay["S"], lay["ov"]
     y_h = head(cv, "Floor plan (locked), true scale. Change the values on the left.",
-               ["Seen from above. The front wall is at the bottom."],
+               ["Seen from above. The front wall is at the bottom.", slope_txt(lay)],
                [f"{fmt(L)} long x {fmt(S)} span, {lay['n_cols']} columns, {len(lay['doors'])} door(s), "
                 f"{len(lay['windows'])} window(s), {len(lay['parts'])} partition(s)"])
     top, bot, side = y_h + 62, LEGEND_H + 34, 70
@@ -1410,9 +1478,17 @@ def draw_plan(cv, lay):
         cv.create_rectangle(X(bx) - cs, Y(y) - cs, X(bx) + cs, Y(y) + cs, fill=COLUMN_C, outline="")
 
     dims_plan(cv, lay, X, Y)
+    slope_arrows(cv, lay, X, Y)
+    mark(cv, "wall:front", X(0), Y(0) - 10, X(L), Y(0) + 10)
+    mark(cv, "wall:back", X(0), Y(S) - 10, X(L), Y(S) + 10)
+    mark(cv, "wall:left", X(0) - 10, Y(S), X(0) + 10, Y(0))
+    mark(cv, "wall:right", X(L) - 10, Y(S), X(L) + 10, Y(0))
+    mark(cv, "room", X(-ov), Y(S + ov), X(L + ov), Y(-ov))
+    for i, pos in enumerate(lay["parts"], 1):
+        mark(cv, f"part:{i}", X(pos) - 8, Y(S), X(pos) + 8, Y(0))
     for i, pos in enumerate(lay["parts"], 1):
         cv.create_text(X(pos), Y(-ov) + 14, text=f"P{i} @ {fmt(pos)}", font=F_TXT, fill=PAL["partition"])
-    items = [("Panel wall", PAL["wall"], "box")]
+    items = [("Panel wall", PAL["wall"], "box"), ("Slope (water runs this way)", SLOPE_C, "line")]
     kinds = set(lay["wall_types"].get(k, "panel") for k in ("front", "back", "left", "right"))
     if "brick" in kinds:
         items.append(("Brick wall", PAL["brick"], "box"))
@@ -1449,7 +1525,8 @@ def draw_roof(cv, lay):
     y_h = head(cv, "Roof framing (locked), true scale, seen from above.",
                ["The front wall is at the bottom." + ("  Purlins drawn truss to truss." if lay["t2t"] else ""),
                 f"Projected roof {fmt(PL)} x {fmt(PS)} = {PL * PS:,.2f}".rstrip("0").rstrip(".") +
-                f" sq ft (overhang {fmt(ov)} on all four sides; floor {L * S:,.2f}".rstrip("0").rstrip(".") + " sq ft)."],
+                f" sq ft (overhang {fmt(ov)} on all four sides; floor {L * S:,.2f}".rstrip("0").rstrip(".") + " sq ft).",
+                slope_txt(lay)],
                [f"{lay['n_truss']} trusses {lay['truss_lbl']}, {lay['n_purlins']} purlins {lay['purlin_lbl']}, "
                 f"{lay['n_cols']} columns"])
     top, bot, side = y_h + 62, LEGEND_H + 46, 76
@@ -1491,8 +1568,10 @@ def draw_roof(cv, lay):
     extline(cv, X(L + ov), Y(-ov), xr + 4, Y(-ov))
     dim(cv, xr, Y(S + ov), xr, Y(-ov), f"Projected {fmt(PS)}", bold=True, side=1)
 
+    slope_arrows(cv, lay, X, Y)
     legend(cv, [(f"Truss ({lay['n_truss']})", TRUSS_C, "line"), (f"Purlin ({lay['n_purlins']})", PURLIN_C, "line"),
-                (f"Column ({lay['n_cols']})", COLUMN_C, "box"), ("Roof overhang", PAL["overhang"], "dash")])
+                (f"Column ({lay['n_cols']})", COLUMN_C, "box"), ("Roof overhang", PAL["overhang"], "dash"),
+                ("Slope (water runs this way)", SLOPE_C, "line")])
 
 
 def draw_roofpanels(cv, lay):
@@ -1510,7 +1589,7 @@ def draw_roofpanels(cv, lay):
         cut_txt = f"Cut sheets: {lay['slopes']} ({lay['rem_in']:.0f} in wide), {where}."
     else:
         cut_txt = "All sheets are full width."
-    y_h = head(cv, "Roof panels (locked), true scale, seen from above.", ["The front wall is at the bottom. " + cut_txt],
+    y_h = head(cv, "Roof panels (locked), true scale, seen from above.", ["The front wall is at the bottom. " + cut_txt, slope_txt(lay)],
                [f"{lay['sheets']} roof sheets, {fmt(lay['plen'])} long each{per}"])
     top, bot, side = y_h + 14, LEGEND_H + 34, 90
     avail_h = H - top - bot
@@ -1525,7 +1604,7 @@ def draw_roofpanels(cv, lay):
         return y0 + (S - ft) * sc
 
     bands = ([(-ov, S / 2, "#e8f1fb", "down"), (S / 2, S + ov, "#eef7ea", "up")] if gable
-             else [(-ov, S + ov, "#e8f1fb", "down")])
+             else [(-ov, S + ov, "#e8f1fb", "up" if lay.get("hi_front") else "down")])
     tot = L + 2 * ov
     for ya, yb, col, dirn in bands:
         xa = -ov
@@ -1693,14 +1772,21 @@ def _elev_one(cv, e, ox, base, sc, small):
     dim(cv, xh, base, xh, Y(hr), fmt(hr / 12), side=1)
     if e["gable_end"] and br:
         cv.create_text(X(br[0]), Y(top(br[0])) - 9, text=f"ridge {fmt(top(br[0]) / 12)}", font=F_TXT, fill=C_TXT)
+    cx2 = 2 * ox + W_ * sc
+    fx = (lambda px: cx2 - px) if e.get("mirror") else (lambda px: px)
+    for kk, lst in (("door", e["doors"]), ("win", e["windows"])):
+        for o in lst:
+            y_lo = Y(o.get("si", 0))
+            mark(cv, f"{kk}:{o['n']}", fx(X(o["x"])), Y(o.get("si", 0) + o["hi"]), fx(X(o["x"] + o["wi"])), y_lo)
     if e.get("mirror"):                              # flip everything drawn so far; title and note stay as they are
-        cx2 = 2 * ox + W_ * sc
         for i_ in cv.find_all()[n0:]:
             c_ = cv.coords(i_)
             cv.coords(i_, *[cx2 - v if k % 2 == 0 else v for k, v in enumerate(c_)])
     # title and the panel note
     hmax = max(top(0), top(W_), *(top(x) for x in br))
     cv.create_text(ox, Y(hmax) - (30 if br else 22), anchor="w", text=e["name"], font=F_SUM, fill=C_TITLE)
+    mark(cv, ("part:" + e["tag"][1:]) if e["key"] == "partition" else ("wall:" + e["key"]),
+         ox - 6, Y(hmax) - 40, X(W_) + 40, base + 44)
     if kind == "panel":
         lay = e["lay"]
         nfrom = sum(1 for pc in lay["pieces"] if pc["kind"] == "carried")
@@ -1866,7 +1952,8 @@ def draw_section(cv, lay):
                 f"zig-zag braces")
     per = f"{g['each']:.1f} ft of {g['tube_t']}" + (f" + {g['brace_each']:.1f} ft of {g['brace_t']}" if g["brace_each"] else "")
     y_h = head(cv, "Cross section and truss (locked), true scale.",
-               ["Section through a column line, the front of the room on the left. Truss drawn for one column line."],
+               ["Section through a column line, " + ("seen from the right end: the back of the room on the left (the low side)."
+                if lay.get("hi_front") else "the front of the room on the left.") + " Truss drawn for one column line."],
                [f"{what}.  {g['n']} trusses, each {per}."])
     legend(cv, [("Column", PAL["column"], "box"), (f"Truss tube {g['tube_t']}", PAL["truss_fill"], "box")]
            + ([(f"Brace {g['brace_t']}", PAL["brace_fill"], "box")] if g["brace_each"] else [])
@@ -1896,7 +1983,7 @@ def draw_section(cv, lay):
         xx = X(-ov) - 10 + k * 8
         cv.create_line(xx, Y(0), xx - 6, Y(0) + 6, fill="#aaaaaa")
     t_in, wt = lay["t"], lay["wall_types"]
-    for x0_, wall in ((-t_in, "front"), (S, "back")):
+    for x0_, wall in ((-t_in, lay.get("lo_wall", "front")), (S, lay.get("hi_wall", "back"))):
         kind_w = wt.get(wall, "panel")
         if kind_w == "open":
             continue
@@ -1908,7 +1995,7 @@ def draw_section(cv, lay):
                           fill=PAL["column"], outline=PAL["column_o"])
     hb = R(col) - drop - top0                                   # height of the truss underside at the column face
     _truss_members(cv, g, lambda x, y: (X(col + x), Y(hb + y)))
-    for yf, _ in lay["purlin_lines"]:
+    for yf, _ in lay["sec_purlins"]:
         x = yf * 12
         pts_ = purlin(x, R(x) - pdv, up=(not gable) or x < S / 2)
         cv.create_polygon(*[c for p_ in pts_ for c in (X(p_[0]), Y(p_[1]))], **p_st)
@@ -1929,6 +2016,10 @@ def draw_section(cv, lay):
     dx0, dgap = (12, 16) if tall else (sx1 + 14, 16)
     dw = (W - 12 - dx0 - dgap) / 2
     box_t, box_b = (y_h + sec_h + 16, y_h + top_h - 8) if tall else (y_h + 22, y_h + top_h - 8)
+    mark(cv, "section", 4, y_h, sx1, y_h + sec_h)
+    mark(cv, "joint", dx0 - 4, box_t - 18, dx0 + dw + 4, box_b + 4)
+    mark(cv, "joint2", dx0 + dw + dgap - 4, box_t - 18, dx0 + 2 * dw + dgap + 4, box_b + 4)
+    mark(cv, "truss", 4, y_h + top_h, W - 4, y_h + top_h + tr_h)
     # column joint (left, or the low end of a single slope)
     xr = max(12.0, g.get("xm", 0) + 3)
     Z, clip, zs = _zoom(cv, (dx0, box_t, dx0 + dw, box_b), (-col - 1.5, xr, -1.5, top0 + max(drop, pdv * 0.4) + 1.5),
@@ -1937,7 +2028,7 @@ def draw_section(cv, lay):
     cpts = _clip_box(colp, clip)
     cv.create_polygon(*[c for p_ in cpts for c in Z(*p_)], fill=PAL["column"], outline=PAL["column_o"])
     _truss_members(cv, g, Z, clip)
-    for yf, _ in lay["purlin_lines"]:
+    for yf, _ in lay["sec_purlins"]:
         x = yf * 12 - col
         pp = _clip_box(purlin(x, _top_at(g, x) - pdv + drop), clip)
         if len(pp) >= 3:
@@ -1962,8 +2053,8 @@ def draw_section(cv, lay):
             extline(cv, Z(g["xm"], d)[0], Z(g["xm"], d)[1], Z(g["xm"], d)[0], yy + 4)
             dim(cv, Z(0, 0)[0], yy, Z(g["xm"], 0)[0], yy, f"level cut {fin(g['xm'])}", side=1)
         notes_d = [f"Top tube: plumb cut {deg:.1f} deg, bottom cut level where it sits on the bottom tube; welded.",
-                   f"Tubes merge into a {fin(top0)} joint on the column face: the top tube's lowest {GT_MERGE:g} in "
-                   f"is merged into the bottom tube. Column top cut on the roof slope."]
+                   f"Tubes merge into a {fin(top0)} joint on the column face: {_merge_txt(g['merge'])}. "
+                   f"Column top cut on the roof slope."]
     elif kind == "beam":
         dim(cv, xg, Z(xr, ta * xr)[1], xg, Z(xr, ta * xr + g["dv"])[1], f'{g["d"]:g}" tube', side=1)
         notes_d = [f"Beam ends cut plumb, {deg:.1f} deg off square, against the column face.",
@@ -2012,7 +2103,7 @@ def draw_section(cv, lay):
         _truss_members(cv, g, Z2, clip2)
         xa = Z2(w + col, 0)[0] + 14
         extline(cv, Z2(w, top_w)[0], Z2(w, top_w)[1], xa + 4, Z2(w, top_w)[1])
-        for yf, _ in lay["purlin_lines"]:
+        for yf, _ in lay["sec_purlins"]:
             pp = _clip_box(purlin(yf * 12 - col, _top_at(g, yf * 12 - col) - pdv + drop), clip2)
             if len(pp) >= 3:
                 cv.create_polygon(*[c for p_ in pp for c in Z2(*p_)], **p_st)
@@ -3914,6 +4005,7 @@ class App(tk.Tk):
         r = self.entry(left, r, "Length (ft)", "length", "34")
         r = self.combo(left, r, "Roof type", "roof", ["Gable", "Single slope"], "Gable")
         r = self.combo(left, r, "Single-slope truss", "ss_truss", SS_TRUSS_TYPES, "Auto")
+        r = self.combo(left, r, "High side (single slope)", "high", ["Back", "Front"], "Back")
         r = self.entry(left, r, "Eave height", "eave", "9'-3\"", "Column height. Examples: 9.25   9'3   9'-3\"")
         r = self.entry(left, r, "Ridge height (blank = auto)", "ridge", "10'")
         self.hint = ttk.Label(left, text="", foreground="#777", font=("Segoe UI", 8), wraplength=300)
@@ -3934,6 +4026,7 @@ class App(tk.Tk):
         r = self.combo_edit(left, r, "Purlin tube (deep x wide, in)", "purlin_tube", TUBE_SIZES, "3x1.5")
         r = self.entry(left, r, "Column pipe wall (mm)", "col_mm", "1.5", mode="num")
         r = self.entry(left, r, "Purlin tube wall (mm)", "purlin_mm", "1.5", mode="num")
+        r = self.entry(left, r, "Truss joint at column (in)", "joint", "1", "Gable and triangle trusses: how much of the top tube is merged into the bottom tube at the column. 0 = top tube sits on the bottom tube. Blank = 1.", mode="num")
         r = self.entry(left, r, "Brace tube wall (mm)", "brace_mm", "1.5", "Braces of gable and triangle trusses and of two-tube trusses. Brace size = truss tube width (3x1.5 -> 1.5x1.5, 3x2 -> 2x2).", mode="num")
         ttk.Label(left, text="Walls  (front is the bottom of the plan)", font=("Segoe UI", 10, "bold")).grid(
             row=r, column=0, columnspan=2, sticky="w", pady=(8, 0))
@@ -4144,6 +4237,8 @@ class App(tk.Tk):
             overhang=parse_len(ov_txt) if ov_txt else None,
             roof_len=self.field("roof_len", "Roof sheet length") if g["roof_len"].get().strip() else None,
             ss_truss=g["ss_truss"].get(),
+            high="front" if (g["high"].get() if "high" in g else "Back") == "Front" else "back",
+            joint=(self.field("joint", "Truss joint at column", parse_in) if "joint" in g and g["joint"].get().strip() else None),
             bays=self.field("bays", "Bay lengths", parse_list),
             partitions=self.field("parts", "Partitions", parse_list),
             doors=self.doors.get(),
