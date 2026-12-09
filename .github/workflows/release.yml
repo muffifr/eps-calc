@@ -26,7 +26,7 @@ jobs:
           VER=$(python3 -c "import re;print(re.search(r'__version__\s*=\s*\"([^\"]+)\"',open('$PACKAGE/__init__.py').read()).group(1))")
           echo "tag=v$VER" >> "$GITHUB_OUTPUT"
           if gh release view "v$VER" >/dev/null 2>&1; then echo "v$VER is already released: nothing to do."; echo "skip=1" >> "$GITHUB_OUTPUT"; fi
-          git log -1 --format=%b | sed '/^Co-Authored-By:/d' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' > notes.txt
+          git log -1 --format=%b | sed -e '/^Co-Authored-By:/d' -e '/^Claude-Session:/d' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' > notes.txt
           [ -s notes.txt ] || echo "Version $VER" > notes.txt
       - name: Build app.zip
         if: steps.v.outputs.skip != '1'
