@@ -1,0 +1,33 @@
+EPS Calc version 24 - laptop
+============================
+
+START
+  Double-click "EPS Calc.pyw". A window opens with the same screens as the phone app.
+  Close the window when you are done; the program stops by itself about 15 seconds later.
+  (Needs Python, which is already on this laptop for the old program, and Microsoft Edge, which comes with Windows.)
+
+COMING FROM AN OLDER EPS CALC FOLDER
+  Copy eps_rates.json, eps_jobs.json and eps_current.json from the old folder into this folder, next to
+  "EPS Calc.pyw", then start. They are moved into the "data" folder by themselves.
+
+UPDATES
+  Side bar > Updates > Check for updates > Install now. EPS Calc downloads the new version from GitHub,
+  keeps the old one as a backup (Restore button on the same page), and restarts by itself.
+  Updates never touch the "data" folder.
+
+THE FOLDERS
+  EPS Calc.pyw                 start this
+  EPS Calc (old program).pyw   the old window (same calculation, same rates)
+  epscalc                      the program (replaced by each update)
+  data                         YOUR files: rates, jobs, the current room, invoice draft, backups. Keep it.
+
+SHORTCUT ON THE DESKTOP
+  Right-click "EPS Calc.pyw" > Show more options > Send to > Desktop (create shortcut).
+
+KEYS
+  Ctrl+Z / Ctrl+Y      undo / redo on the Room page
+  Up / Down arrow      in a size box: +1 / -1 (with Ctrl: 1 inch or 0.1)
+  Left / Right arrow   on the Drawings page: next drawing.  Ctrl + mouse wheel: zoom.  Double-click: fit.
+
+IF IT DOES NOT OPEN
+  Look in data\eps_calc_log.txt and send it. The old program still works meanwhile.

@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>EPS Calc</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header id="top">
+  <img src="icon.png" alt="" class="logo">
+  <div class="ttl"><b>EPS Calc</b><span id="sum">Starting…</span></div>
+  <button id="updBtn" class="hide"></button>
+  <div class="hbtns deskonly"><button id="hUndo" title="Undo (Ctrl+Z)">&#8630; Undo</button><button id="hRedo" title="Redo (Ctrl+Y)">&#8631; Redo</button><button id="hClear">Clear all</button></div>
+  <button id="menuBtn" class="icon" aria-label="Menu"><span class="phoneonly">&#8942;</span><span class="deskonly">Jobs &amp; backup &#9662;</span></button>
+</header>
+
+<main>
+  <section id="tab-room" class="tab on"></section>
+  <section id="tab-mat" class="tab"></section>
+  <section id="tab-draw" class="tab">
+    <div id="dbar"><button class="dbtn" id="dPrev">&#9664;</button><div id="dTitle"></div><button class="dbtn" id="dNext">&#9654;</button>
+      <button class="dbtn sm" id="dOut">&minus;</button><button class="dbtn sm" id="dIn">+</button></div>
+    <div id="dview"><div id="dpic"></div></div>
+    <div id="dhint">Swipe or tap &#9664; &#9654; for the next drawing. Pinch or + &minus; to zoom, double-tap to fit. Turn the phone sideways for a bigger view.</div>
+  </section>
+  <section id="tab-rates" class="tab"></section>
+  <section id="tab-quote" class="tab"></section>
+  <section id="tab-pdf" class="tab"></section>
+  <section id="tab-inv" class="tab"></section>
+  <section id="tab-upd" class="tab"></section>
+  <div id="offBar" class="hide">EPS Calc is not responding. If you closed it, open it again: this window then reconnects by itself.</div>
+</main>
+
+<nav id="tabs">
+  <button data-t="room" class="on"><i>&#8962;</i>Room</button>
+  <button data-t="mat"><i>&#9776;</i>Materials</button>
+  <button data-t="draw"><i>&#9649;</i>Drawings</button>
+  <button data-t="rates"><i>$</i>Rates</button>
+  <button data-t="quote"><i>&#8721;</i>Quote</button>
+  <button data-t="pdf"><i>&#128196;</i>PDF</button>
+  <button data-t="inv" class="deskonly"><i>&#9998;</i>Invoice</button>
+  <button data-t="upd" class="deskonly"><i>&#10227;</i>Updates</button>
+</nav>
+
+<div id="splash"><img src="icon.png" alt=""><b>EPS Calc</b><span id="splashMsg">Starting the calculator…</span></div>
+<div id="sheet" class="hide"><div class="panel" id="sheetBody"></div></div>
+<div id="toast" class="hide"></div>
+<input type="file" id="filePick" accept=".json,application/json" class="hide">
+
+<script>if (!/[?&]desk/.test(location.search)) document.write('<script src="pyodide/pyodide.js"><\/script>');</script>
+<script src="app.js"></script>
+</body>
+</html>

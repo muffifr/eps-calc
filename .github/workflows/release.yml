@@ -1,0 +1,52 @@
+# Publishes an update when a push to main changes the version in <PACKAGE>/__init__.py (tools/release.py does that).
+# If that version has no Release yet: builds app.zip + version.json, tags the commit vX.Y.Z, makes a GitHub Release.
+# The app's update link is then:  https://github.com/OWNER/REPO/releases/latest/download/version.json
+# EPS Calc: PACKAGE epscalc. Not shipped in app.zip: tools, phone (the APK is a separate release file), apk_source, docs.
+name: Publish update
+on:
+  push:
+    branches: [main]
+    paths: ["epscalc/__init__.py"]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: release
+env:
+  PACKAGE: epscalc
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the version
+        id: v
+        run: |
+          VER=$(python3 -c "import re;print(re.search(r'__version__\s*=\s*\"([^\"]+)\"',open('$PACKAGE/__init__.py').read()).group(1))")
+          echo "tag=v$VER" >> "$GITHUB_OUTPUT"
+          if gh release view "v$VER" >/dev/null 2>&1; then echo "v$VER is already released: nothing to do."; echo "skip=1" >> "$GITHUB_OUTPUT"; fi
+          git log -1 --format=%b | sed '/^Co-Authored-By:/d' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' > notes.txt
+          [ -s notes.txt ] || echo "Version $VER" > notes.txt
+      - name: Build app.zip
+        if: steps.v.outputs.skip != '1'
+        run: |
+          mkdir -p /tmp/pkg/app
+          git archive HEAD | tar -x -C /tmp/pkg/app
+          # not shipped to users: publishing tools and repo files
+          rm -rf /tmp/pkg/app/.github /tmp/pkg/app/.gitignore /tmp/pkg/app/tools /tmp/pkg/app/CLAUDE.md /tmp/pkg/app/phone /tmp/pkg/app/apk_source /tmp/pkg/app/docs
+          (cd /tmp/pkg && zip -qr -X "$GITHUB_WORKSPACE/app.zip" app)
+      - name: Build version.json
+        if: steps.v.outputs.skip != '1'
+        run: |
+          python3 tools/make_version_json.py app.zip \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/${{ steps.v.outputs.tag }}/app.zip" \
+            "$(cat notes.txt)" \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/${{ steps.v.outputs.tag }}/EPS_Calc.apk"
+          cat version.json
+      - name: Create the release
+        if: steps.v.outputs.skip != '1'
+        run: |
+          FILES="app.zip version.json"
+          if [ -f phone/EPS_Calc.apk ]; then FILES="$FILES phone/EPS_Calc.apk"; fi   # the phone app, if there is one
+          gh release create "${{ steps.v.outputs.tag }}" $FILES --target "$GITHUB_SHA" --title "${{ steps.v.outputs.tag }}" --notes-file notes.txt --latest

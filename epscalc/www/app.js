@@ -1,0 +1,1017 @@
+/* EPS Calc (phone). The numbers all come from eps_room_calculator.py (the laptop file), run by Pyodide. */
+"use strict";
+let py, API, D;                      // Pyodide, phone_api, defaults from Python
+let S = {};                          // current room: {fields, doors, windows, job:{transport, margin}, pdf:{...}}
+let store;                           // rates file, laptop eps_rates.json format 7
+let jobs = [];                       // saved jobs
+let R = null, C = null;              // last calc and cost results
+let rateSig = "";
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const A = window.Android || null;    // the phone's file bridge (absent in a desktop browser)
+const DESK = new URLSearchParams(location.search).has("desk");   // the laptop: EPS Calc.pyw serves these screens
+if (DESK) document.body.classList.add("desk");
+/* where things are kept: the phone's own storage, or files next to EPS Calc.pyw on the laptop */
+const LS = DESK ? {
+  m: {}, n: 0,
+  getItem(k) { return k in this.m ? this.m[k] : null; },
+  setItem(k, v) { v = String(v); if (this.m[k] === v) return; this.m[k] = v; this.send(k, v); },
+  removeItem(k) { if (!(k in this.m)) return; delete this.m[k]; this.send(k, ""); },
+  send(k, v) {
+    const url = `/api/data/${k}?n=${++this.n}`;
+    fetch(url, { method: "POST", body: v, keepalive: v.length < 60000 })
+      .then(r => { if (!r.ok) r.text().then(t => toast(t, 5000)); })
+      .catch(() => { if (!navigator.sendBeacon(url, v)) toast("Could not save: is EPS Calc still running?", 5000); });
+  },
+} : localStorage;
+const UPDATE_URL = "https://github.com/muffifr/eps-calc/releases/latest/download/version.json";
+let SET = { update_url: UPDATE_URL, check_on_start: true };   // update settings (saved as eps_settings)
+let START_PID = null;
+const vtuple = v => (String(v || "0").match(/\d+/g) || ["0"]).slice(0, 4).map(Number);
+const newer = (a, b) => { const x = vtuple(a), y = vtuple(b); for (let i = 0; i < Math.max(x.length, y.length); i++) {
+  if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+function deskApi() {                 // the same calls as phone_api in Pyodide, run by the laptop's own Python
+  const call = (fn, a) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", "/api/call/" + fn, false);
+    try { x.send(JSON.stringify(a)); } catch (e) { throw new Error("\nEPS Calc has stopped. Close this window and open EPS Calc again."); }
+    if (x.status !== 200) throw new Error("\n" + (x.responseText || "EPS Calc has stopped. Close this window and open EPS Calc again."));
+    return JSON.parse(x.responseText);
+  };
+  return new Proxy({}, { get: (_, fn) => (...a) => call(fn, a) });
+}
+
+function toast(msg, ms = 2600) {
+  const t = $("#toast"); t.textContent = msg; t.classList.remove("hide");
+  clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.add("hide"), ms);
+}
+function sheet(html) { $("#sheetBody").innerHTML = html; $("#sheet").classList.remove("hide"); }
+function closeSheet() { $("#sheet").classList.add("hide"); }
+$("#sheet").addEventListener("click", e => { if (e.target.id === "sheet") closeSheet(); });
+function ask(title, html, okText, onOk) {
+  sheet(`<h3 style="margin:0 0 10px">${esc(title)}</h3>${html}
+    <div class="btns"><button class="btn alt" id="askNo">Cancel</button><button class="btn" id="askOk">${esc(okText)}</button></div>`);
+  $("#askNo").onclick = closeSheet;
+  $("#askOk").onclick = () => { if (onOk() !== false) closeSheet(); };
+}
+
+/* ---------- saving on the phone ---------- */
+function persist() {
+  LS.setItem("eps_store", JSON.stringify(store));
+  LS.setItem("eps_current", JSON.stringify(S));
+  LS.setItem("eps_jobs", JSON.stringify(jobs));
+}
+let saveT;
+function persistSoon() { clearTimeout(saveT); saveT = setTimeout(persist, 400); }
+
+/* ---------- start ---------- */
+async function start() {
+  if (DESK) return startDesk();
+  try {
+    py = await loadPyodide({ indexURL: "pyodide/" });
+    $("#splashMsg").textContent = "Loading the room calculator…";
+    py.FS.mkdirTree("/home/pyodide/tkinter");
+    for (const f of ["eps_room_calculator.py", "phone_api.py", "phone_canvas.py", "tkinter/__init__.py", "tkinter/ttk.py",
+                     "tkinter/filedialog.py", "tkinter/messagebox.py", "tkinter/font.py"]) {
+      const txt = await (await fetch("py/" + f)).text();
+      py.FS.writeFile("/home/pyodide/" + f, txt);
+    }
+    API = py.pyimport("phone_api");
+    D = JSON.parse(API.defaults());
+  } catch (e) {
+    $("#splashMsg").innerHTML = "Could not start the calculator.<br><small>" + esc(e) +
+      "</small><br><br>Please update <b>Android System WebView</b> from the Play Store and open the app again.";
+    return;
+  }
+  opened();
+}
+function heartbeat() {          // every 30 s; every second while the program cannot be reached
+  let lost = false;
+  const beat = async () => {
+    try {
+      const p = await (await fetch("/api/ping", { cache: "no-store" })).json();
+      if (START_PID && p.pid !== START_PID) { location.reload(); return; }   // restarted (update): load the new screens
+      if (lost) { lost = false; $("#offBar").classList.add("hide"); }
+    } catch (e) {
+      if (!lost) { lost = true; setTimeout(() => { if (lost) $("#offBar").classList.remove("hide"); }, 4000); }
+    }
+    setTimeout(beat, lost ? 1000 : 30000);
+  };
+  setTimeout(beat, 30000);
+}
+function opened() {
+  try { store = JSON.parse(API.normalise_store(LS.getItem("eps_store") || "{}")); }
+  catch (e) { store = JSON.parse(API.normalise_store("{}")); }
+  try { jobs = JSON.parse(LS.getItem("eps_jobs") || "[]"); } catch (e) { jobs = []; }
+  try { S = JSON.parse(LS.getItem("eps_current") || "null"); } catch (e) { S = null; }
+  if (!S || !S.fields) S = sample();
+  try { SET = { ...SET, ...JSON.parse(LS.getItem("eps_settings") || "{}") }; } catch (e) { /* defaults */ }
+  if (!SET.update_url) SET.update_url = UPDATE_URL;
+  fixS();
+  buildRoom();
+  recalc();
+  $("#splash").classList.add("hide");
+  if (SET.check_on_start && (DESK || (A && A.checkUpdate))) setTimeout(() => checkUpdate(true), 1500);
+}
+function saveSet() { LS.setItem("eps_settings", JSON.stringify(SET)); }
+async function startDesk() {
+  $("#splashMsg").textContent = "Loading the room calculator…";
+  try {
+    const d = await (await fetch("/api/data", { cache: "no-store" })).json();
+    for (const [k, v] of Object.entries(d)) if (v !== null) LS.m[k] = v;
+    API = deskApi();
+    D = JSON.parse(API.defaults());
+  } catch (e) {
+    $("#splashMsg").innerHTML = "Could not start the calculator.<br><small>" + esc(String(e).trim().split("\n").pop()) +
+      "</small><br><br>Close this window and double-click <b>EPS Calc</b> again.";
+    return;
+  }
+  document.title = "EPS Calc " + D.version;
+  opened();
+  try { START_PID = (await (await fetch("/api/ping", { cache: "no-store" })).json()).pid; } catch (e) { /* later */ }
+  heartbeat();
+  addEventListener("pagehide", () => { persist(); navigator.sendBeacon("/api/bye", "1"); });
+}
+function sample() {
+  return { fields: { ...D.fields }, doors: D.doors.map(r => [...r]), windows: D.windows.map(r => [...r]),
+           job: { transport: "", margin: String(D.margin) }, pdf: {} };
+}
+function fixS() {
+  S.fields = { ...D.fields, ...S.fields };
+  S.job = { transport: "", margin: String(D.margin), ...(S.job || {}) };
+  const t = new Date();
+  S.pdf = { quote: true, materials: true, drawings: true, to: "", att: "", project: "", date: "", sub: "Supply and installation, complete as below",
+            rate: "", heading: "", extra: [["", "", ""], ["", "", ""], ["", "", ""]], off: {}, room_line: true, ...(S.pdf || {}) };
+  S.doors = S.doors || []; S.windows = S.windows || [];
+}
+
+/* ---------- tabs ---------- */
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => showTab(b.dataset.t));
+function showTab(t) {
+  if (t === "inv") invoiceSheet();
+  if (t === "upd") updatesView($("#tab-upd"));
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.t === t));
+  document.querySelectorAll(".tab").forEach(s => s.classList.toggle("on", s.id === "tab-" + t));
+  document.body.classList.toggle("drawing", t === "draw");
+  if (t === "draw") drawPage();
+}
+
+/* ---------- Room tab ---------- */
+const LEN = "text", NUM = "decimal";
+function fIn(key, label, mode = LEN, hint = "", list = null) {
+  const dl = list ? `<datalist id="dl-${key}">${list.map(v => `<option value="${esc(v)}">`).join("")}</datalist>` : "";
+  return `<div class="f"><label for="f-${key}">${label}</label><input id="f-${key}" data-k="${key}" inputmode="${mode}"
+    autocomplete="off" ${list ? `list="dl-${key}"` : ""} value="${esc(S.fields[key])}">${dl}</div>` +
+    (hint ? `<div class="hint" id="h-${key}">${hint}</div>` : "");
+}
+function fCombo(key, label, opts, mode, ph) {   // drop-down list with "Other (type)" for your own size, like the laptop
+  const v = String(S.fields[key] ?? ""), other = !opts.includes(v);
+  return `<div class="f"><label for="f-${key}">${label}</label><select id="f-${key}" data-combo="${key}">${
+    opts.map(o => `<option${!other && o === v ? " selected" : ""}>${esc(o)}</option>`).join("")}
+    <option value="__other"${other ? " selected" : ""}>Other (type)…</option></select></div>
+    <div class="f${other ? "" : " hide"}" id="o-${key}"><label>Your own</label><input data-k="${key}" inputmode="${mode}"
+    autocomplete="off" placeholder="${ph}" value="${esc(other ? v : "")}"></div>`;
+}
+function fSel(key, label, opts) {
+  return `<div class="f"><label for="f-${key}">${label}</label><select id="f-${key}" data-k="${key}">${
+    opts.map(o => `<option${o === S.fields[key] ? " selected" : ""}>${esc(o)}</option>`).join("")}</select></div>`;
+}
+function fChk(key, label) {
+  return `<label class="chk"><input type="checkbox" data-k="${key}" ${S.fields[key] ? "checked" : ""}>${label}</label>`;
+}
+function buildRoom() {
+  const W = D.wall_types;
+  $("#tab-room").innerHTML = `<div class="rin"><div class="rcol">
+  <div class="card"><h3>Size and roof</h3>
+    ${fIn("span", "Span (ft)")}${fIn("length", "Length (ft)")}
+    ${fSel("roof", "Roof type", ["Gable", "Single slope"])}
+    ${fSel("ss_truss", "Single-slope truss", D.ss_types)}<div class="hint">Auto: one tube up to 15 ft, two tubes beyond. Triangle: like half a gable truss.</div>
+    ${fIn("eave", "Eave height", LEN, "Column height. Examples: 9.25 &nbsp; 9'3 &nbsp; 9'-3\"")}
+    ${fIn("ridge", "Ridge height (blank = auto)")}<div class="hint blue" id="ridgeHint"></div>
+    ${fIn("overhang", "Overhang (blank = auto)", LEN, "Blank = auto: 1 ft if length x span is over 500 sq ft, else 6 in")}
+    ${fIn("roof_len", "Roof sheet length (blank = auto)", LEN, "Blank = auto: slope length + overhang at each eave, rounded up to the next inch")}
+  </div>
+  <div class="card"><h3>Panels</h3>
+    ${fIn("thick", "Wall panel thickness (in)", NUM, "U channel is as wide as the panel, C channel is 1 in wider")}
+    ${fIn("thick_p", "Partition thickness (in)", NUM, "Blank = same as the walls")}
+    ${fIn("thick_r", "Roof panel thickness (in)", NUM, "Blank = same as the walls")}
+    ${fSel("vert", "Wall vertical channel", ["C channel", "U channel"])}
+    ${fSel("win_type", "Window frame channel", ["C channel", "U channel"])}
+  </div>
+  <div class="card"><h3>Steel</h3>
+    ${fCombo("truss_tube", "Truss tube (deep x wide, in)", ["Auto", ...D.tube_sizes], LEN, "e.g. 4x2")}
+    ${fCombo("truss_mm", "Truss tube wall (mm)", ["Auto", "1.5", "2"], NUM, "e.g. 1.6")}<div class="hint blue" id="trussHint"></div>
+    ${fCombo("purlin_tube", "Purlin tube (deep x wide, in)", D.tube_sizes, LEN, "e.g. 4x2")}
+    ${fIn("col_mm", "Column pipe wall (mm)", NUM)}
+    ${fIn("purlin_mm", "Purlin tube wall (mm)", NUM)}
+    ${fIn("brace_mm", "Brace tube wall (mm)", NUM, "Braces of gable, triangle and two-tube trusses. Brace size = truss tube width.")}
+  </div></div><div class="rcol">
+  <div class="card"><h3>Walls (front is the bottom of the plan)</h3>
+    ${fSel("w_front", "Front wall", W)}${fSel("w_back", "Back wall", W)}${fSel("w_left", "Left wall", W)}${fSel("w_right", "Right wall", W)}
+    ${fIn("bays", "Bay lengths along length", LEN, "Comma separated. Blank = equal bays of 15 ft or less")}
+    ${fIn("parts", "Partition positions (ft)", LEN, "Distance from the left end. Comma separated. Blank = none")}
+  </div>
+  <div class="card"><h3>Doors</h3><div id="doors"></div>
+    <button class="btn alt sm" id="addDoor">+ Add door</button></div>
+  <div class="card"><h3>Windows</h3><div id="wins"></div>
+    <button class="btn alt sm" id="addWin">+ Add window</button></div>
+  <div class="card"><h3>Options</h3>
+    ${fSel("purlin", "Purlins", ["Full length", "Truss to truss"])}
+    ${fChk("extra_eave", "Purlins at the roof edges (instead of wall U channel)")}
+    ${fChk("gutter", "Rain gutter required")}
+    ${fChk("carry", "Reuse wall panel offcuts (store)")}
+    ${fSel("margin", "Screw / anchor / cap margin", ["5%", "3%"])}
+    ${fIn("spare", "Spare wall panels", NUM)}
+  </div>
+  <div class="btns phoneonly"><button class="btn red" id="clearAll">Clear all</button></div></div></div>
+  ${DESK ? `<div class="rside"><div class="card dmini"><div class="dmbar"><button class="dbtn sm" id="mPrev" title="Previous drawing">&#9664;</button>
+    <div id="mTitle"></div><button class="dbtn sm" id="mNext" title="Next drawing">&#9654;</button>
+    <button class="btn alt sm" id="mBig">Bigger view</button></div><div id="mpic"></div></div>
+    <div class="card mlive"><div class="mlh"><h3>Materials (live)</h3><button class="btn alt sm" id="mAll">Full list</button></div><div id="rmat"></div></div></div>` : ""}`;
+  $("#tab-room").querySelectorAll("[data-combo]").forEach(el => el.addEventListener("change", () => {
+    const k = el.dataset.combo, box = $("#o-" + k), inp = box.querySelector("input");
+    if (el.value === "__other") {
+      box.classList.remove("hide"); inp.focus();
+      if (inp.value.trim()) S.fields[k] = inp.value; else return;
+    } else { box.classList.add("hide"); inp.value = ""; S.fields[k] = el.value; }
+    recalcSoon();
+  }));
+  $("#tab-room").querySelectorAll("[data-k]").forEach(el => {
+    const ev = el.type === "checkbox" || el.tagName === "SELECT" ? "change" : "input";
+    el.addEventListener(ev, () => { S.fields[el.dataset.k] = el.type === "checkbox" ? el.checked : el.value; recalcSoon(); });
+  });
+  $("#addDoor").onclick = () => { S.doors.push([...D.new_door]); drawOpenings(); recalcSoon(); };
+  $("#addWin").onclick = () => { S.windows.push([...D.new_window]); drawOpenings(); recalcSoon(); };
+  $("#clearAll").onclick = clearAll;
+  if (DESK) {
+    $("#mPrev").onclick = () => { dPage = (dPage + NPAGES - 1) % NPAGES; drawSide(); };
+    $("#mNext").onclick = () => { dPage = (dPage + 1) % NPAGES; drawSide(); };
+    $("#mBig").onclick = () => showTab("draw");
+    $("#mpic").onclick = () => showTab("draw");
+    $("#mAll").onclick = () => showTab("mat");
+  }
+  drawOpenings();
+}
+function clearAll() {
+  ask("Clear all", `<p>Clear all entered sizes and dimensions?${DESK ? " (Undo can bring them back.)" : ""}</p>`, "Clear", () => {
+    for (const k of SIZE_KEYS) S.fields[k] = "";
+    S.doors = []; S.windows = []; buildRoom(); recalc(); showTab("room");
+  });
+}
+const SIZE_KEYS = ["span", "length", "eave", "ridge", "overhang", "roof_len", "bays", "parts", "thick", "thick_p", "thick_r", "spare"];
+function emptyJob() {                     // New job: no sizes, no doors or windows, no quoted figures (saved rates stay)
+  const s = sample();
+  for (const k of SIZE_KEYS) s.fields[k] = "";
+  s.doors = []; s.windows = [];
+  return s;
+}
+function drawSide() {                    // laptop Room page: the drawing and the materials beside the boxes
+  if (!DESK || !$("#mpic")) return;
+  if (!R.ok) {
+    $("#mTitle").textContent = "Drawing"; $("#mpic").innerHTML = `<div class="err" style="margin:8px">${esc(R.error)}</div>`;
+    $("#rmat").innerHTML = ""; return;
+  }
+  if (!dCache[dPage]) dCache[dPage] = JSON.parse(API.drawing(dPage));
+  const [name, svg] = dCache[dPage];
+  $("#mTitle").innerHTML = `${esc(name)}<small>${dPage + 1} of ${NPAGES}</small>`;
+  $("#mpic").innerHTML = svg;
+  const warn = R.notes.filter(n => n.startsWith("WARNING"));
+  $("#rmat").innerHTML = (warn.length ? `<div class="notes">${warn.map(n => `<p class="w">${esc(n)}</p>`).join("")}</div>` : "") +
+    `<div class="ml">${R.rows.map(([k, it, q]) => `<div class="r ${k}"><div class="it">${esc(it)}</div><div class="q">${esc(q)}</div></div>`).join("")}</div>`;
+}
+function drawOpenings() {
+  const walls = ["front", "back", "left", "right"];
+  const sel = (arr, i, j, opts) => `<select data-o="${arr}" data-i="${i}" data-j="${j}">${
+    opts.map(o => `<option${o === S[arr][i][j] ? " selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+  const inp = (arr, i, j) => `<input data-o="${arr}" data-i="${i}" data-j="${j}" inputmode="text" value="${esc(S[arr][i][j])}">`;
+  const mini = (lab, html, cls = "") => `<div class="mini ${cls}"><label>${lab}</label>${html}</div>`;
+  $("#doors").innerHTML = S.doors.map((d, i) => `<div class="oc"><div class="h">Door ${i + 1}<button class="x" data-del="doors" data-i="${i}">✕</button></div>
+    <div class="row3">${mini("W (ft)", inp("doors", i, 0))}${mini("H (ft)", inp("doors", i, 1))}${mini("Type", sel("doors", i, 2, D.door_types), "span2")}
+    ${mini("Wall", sel("doors", i, 3, walls))}${mini("Centre from left (ft)", inp("doors", i, 4))}${mini("Hinge", sel("doors", i, 5, D.hinges))}
+    ${mini("Opens", sel("doors", i, 6, D.swings))}</div></div>`).join("") || `<div class="hint">No doors.</div>`;
+  $("#wins").innerHTML = S.windows.map((w, i) => `<div class="oc"><div class="h">Window ${i + 1}<button class="x" data-del="windows" data-i="${i}">✕</button></div>
+    <div class="row3">${mini("W (ft)", inp("windows", i, 0))}${mini("H (ft)", inp("windows", i, 1))}${mini("Wall", sel("windows", i, 2, walls))}
+    ${mini("Centre from left (ft)", inp("windows", i, 3))}${mini("Sill (ft)", inp("windows", i, 4))}</div></div>`).join("") || `<div class="hint">No windows.</div>`;
+  document.querySelectorAll("[data-o]").forEach(el => el.addEventListener(el.tagName === "SELECT" ? "change" : "input", () => {
+    S[el.dataset.o][+el.dataset.i][+el.dataset.j] = el.value; recalcSoon();
+  }));
+  document.querySelectorAll("[data-del]").forEach(b => b.onclick = () => {
+    S[b.dataset.del].splice(+b.dataset.i, 1); drawOpenings(); recalcSoon();
+  });
+}
+
+/* ---------- calculating ---------- */
+let calcT;
+function recalcSoon() { clearTimeout(calcT); calcT = setTimeout(recalc, 300); }
+function recalc() {
+  R = JSON.parse(API.calc(JSON.stringify({ fields: S.fields, doors: S.doors, windows: S.windows, area_mode: store.quote_cfg.area_mode })));
+  $("#ridgeHint").textContent = R.ok ? R.hint : "";
+  $("#trussHint").textContent = R.ok ? R.thint : "";
+  $("#f-ridge").placeholder = R.ok ? R.auto.ridge : "";
+  $("#f-overhang").placeholder = R.ok ? R.auto.overhang : "";
+  $("#f-roof_len").placeholder = R.ok && !String(S.fields.roof_len || "").trim() ? R.auto.roof_len : "";
+  $("#sum").textContent = R.ok ? `${R.name.replace("EPS room ", "")} · ${R.area.toLocaleString("en-US", { maximumFractionDigits: 2 })} sq ft` : "Room not complete";
+  drawMaterials();
+  dCache = {};
+  if (document.body.classList.contains("drawing")) drawPage();
+  drawSide();
+  record();
+  recost(true);
+  drawPdf();
+  persistSoon();
+}
+function drawMaterials() {
+  const el = $("#tab-mat");
+  if (!R.ok) { el.innerHTML = `<div class="err">${esc(R.error)}</div>`; return; }
+  const notes = R.notes.map(n => `<p class="${n.startsWith("WARNING") ? "w" : ""}">${esc(n)}</p>`);
+  const warn = notes.filter(n => n.includes('class="w"')), rest = notes.filter(n => !n.includes('class="w"'));
+  el.innerHTML = (DESK ? `<div class="btns mbtn"><button class="btn alt sm" id="copyList">Copy list</button>
+    <button class="btn alt sm" id="saveCsv">Save list as CSV</button><span class="hint">With rates and amounts, as on the Rates page. Copy pastes into Excel.</span></div>` : "") +
+    (warn.length ? `<div class="notes">${warn.join("")}</div>` : "") +
+    `<div class="ml">${R.rows.map(([k, it, q, how]) => `<div class="r ${k}"><div class="it">${esc(it)}<span class="how">${esc(how)}</span></div><div class="q">${esc(q)}</div></div>`).join("")}</div>
+    <div class="notes" style="margin-top:10px">${rest.join("")}</div>`;
+  if (DESK) { $("#copyList").onclick = copyList; $("#saveCsv").onclick = saveCsv; }
+}
+function copyList() {
+  const text = C.csv.map(r => r.join("\t")).join("\n");
+  navigator.clipboard.writeText(text).then(() => toast("Copied " + C.csv.length + " lines: paste into Excel"),
+                                           () => toast("Could not copy"));
+}
+function saveCsv() {
+  const q = v => { v = String(v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  const text = "\ufeff" + [["Items", "UoM", "Qty", "Rate", "Amount", "Made from"], ...C.csv].map(r => r.map(q).join(",")).join("\r\n") + "\r\n";
+  sendFile(R.name + " materials.csv", "text/csv", () => utf8b64(text), false);
+}
+
+/* ---------- Rates and Quote ---------- */
+function recost(rebuild) {
+  C = JSON.parse(API.cost(JSON.stringify({ store, job: S.job })));
+  const sig = JSON.stringify([C.rows.map(r => r.name + r.qtyt), store.custom.length, store.misc.length, R && R.ok]);
+  if (rebuild || sig !== rateSig) { rateSig = sig; drawRates(); drawQuote(); }
+  else fillCosts();
+}
+function drawRates() {
+  const el = $("#tab-rates");
+  if (!R.ok) { el.innerHTML = `<div class="err">Enter the room details first.</div>`; return; }
+  el.innerHTML = `<div class="card"><div class="f"><label>M.S. tube rate per kg</label><input class="y" id="kg" inputmode="decimal" value="${esc(store.kg_rate)}"></div>
+    <div class="hint">Pipes: grey = rate per ft from the weight (rounded up to the next 10). Type your own rate in the box to use it instead; clear it to go back. Transport is typed for each job.</div></div>
+    ${C.rows.map((r, i) => `<div class="rt"><div class="n">${esc(r.name)}${r.job ? " <small>(this job)</small>" : ""}</div>
+      <div class="l"><span class="qty">${esc(r.qtyt)} ${esc(r.uom)}</span>
+      ${r.pipe ? `<span class="grey" id="g${i}">${esc(r.grey)}</span><input class="y" data-pipe="${esc(r.name)}" inputmode="decimal" placeholder="own" value="${esc(r.own)}">`
+               : `<input class="${r.job ? "b" : "y"}" data-rate="${esc(r.name)}" data-job="${r.job ? 1 : ""}" inputmode="decimal" value="${esc(r.rate)}">`}
+      <span class="amt" id="a${i}">${esc(r.amt)}</span></div><div class="how" id="w${i}">${esc(r.how)}</div></div>`).join("")}
+    <div class="card"><h3>Items added by hand</h3>${store.custom.map((c, i) => `<div class="oc"><div class="row2">
+      <div class="mini" style="grid-column:1/3"><label>Name</label><input data-c="${i}" data-f="name" value="${esc(c.name)}"></div>
+      <div class="mini"><label>UoM</label><input data-c="${i}" data-f="uom" value="${esc(c.uom)}"></div>
+      <div class="mini"><label>Qty</label><input data-c="${i}" data-f="qty" inputmode="decimal" value="${esc(c.qty)}"></div>
+      <div class="mini"><label>Rate</label><input class="y" data-c="${i}" data-f="rate" inputmode="decimal" value="${esc(c.rate)}"></div>
+      <div class="mini"><label>Amount</label><div style="display:flex;gap:8px;align-items:center"><b id="ca${i}" style="flex:1">${esc(C.custom[i])}</b>
+      <button class="x" data-cdel="${i}">✕</button></div></div></div></div>`).join("")}
+      <button class="btn alt sm" id="addCustom">+ Add item</button></div>
+    <div class="tot" id="rtot">${esc(C.total)}</div>`;
+  $("#kg").oninput = e => { store.kg_rate = e.target.value; changed(); };
+  el.querySelectorAll("[data-pipe]").forEach(i => i.oninput = () => {
+    if (i.value.trim()) store.pipe_rates[i.dataset.pipe] = i.value; else delete store.pipe_rates[i.dataset.pipe];
+    changed();
+  });
+  el.querySelectorAll("[data-rate]").forEach(i => i.oninput = () => {
+    if (i.dataset.job) S.job.transport = i.value; else store.rates[i.dataset.rate] = i.value;
+    changed();
+  });
+  el.querySelectorAll("[data-c]").forEach(i => i.oninput = () => { store.custom[+i.dataset.c][i.dataset.f] = i.value; changed(); });
+  el.querySelectorAll("[data-cdel]").forEach(b => b.onclick = () => { store.custom.splice(+b.dataset.cdel, 1); recost(true); persistSoon(); });
+  $("#addCustom").onclick = () => { store.custom.push({ name: "", uom: "units", qty: "1", rate: "" }); recost(true); persistSoon(); };
+}
+function changed() { recost(false); persistSoon(); }
+function fillCosts() {
+  C.rows.forEach((r, i) => {
+    const a = $("#a" + i), w = $("#w" + i), g = $("#g" + i);
+    if (a) a.textContent = r.amt; if (w) w.textContent = r.how; if (g) g.textContent = r.grey;
+  });
+  C.custom.forEach((v, i) => { const b = $("#ca" + i); if (b) b.textContent = v; });
+  if ($("#rtot")) $("#rtot").textContent = C.total;
+  fillQuote();
+}
+function drawQuote() {
+  const el = $("#tab-quote");
+  if (!R.ok) { el.innerHTML = `<div class="err">Enter the room details first.</div>`; return; }
+  const ln = (k, t, cls = "") => `<div class="q ${cls}"><span>${t}<small id="qh-${k}"></small></span><span id="q-${k}"></span></div>`;
+  el.innerHTML = `<div class="hint" style="margin-bottom:8px">Internal only: never printed for the customer.</div>
+  <div class="card"><h3>1. Materials at cost</h3>${ln("panel", "Wall panels")}${ln("roof", "Roof panels")}
+    ${ln("other", "Everything else")}${ln("mat", "Materials total", "b")}<div class="miss" id="qmiss"></div></div>
+  <div class="card"><h3>2. Misc items, per sq ft</h3><div class="hint">Amount = rate per sq ft x the area chosen in 4 (floor or projected). Names and rates are saved.</div>
+    ${store.misc.map((m, i) => `<div class="oc"><div class="row2"><div class="mini" style="grid-column:1/3"><label>Name</label><input data-m="${i}" data-f="name" value="${esc(m.name)}"></div>
+      <div class="mini"><label>Rate per sq ft</label><input class="y" data-m="${i}" data-f="rate" inputmode="decimal" value="${esc(m.rate)}"></div>
+      <div class="mini"><label>Amount</label><div style="display:flex;gap:8px;align-items:center"><b id="ma${i}" style="flex:1"></b><button class="x" data-mdel="${i}">✕</button></div></div></div></div>`).join("")}
+    <button class="btn alt sm" id="addMisc">+ Add misc item</button>${ln("misc", "Misc total", "b")}</div>
+  <div class="card"><h3>3. Total cost and profit</h3>${ln("cost", "Total cost (materials + misc)", "b")}
+    <div class="f"><label>Profit margin (% of total cost)<small class="hint" style="display:block">default ${D.margin}%, this job only</small></label><input class="b" id="margin" inputmode="decimal" value="${esc(S.job.margin)}"></div>
+    ${ln("profit", "Profit")}${ln("price", "Quoted price (cost + profit)", "b")}</div>
+  <div class="card"><h3>4. Rate for the customer</h3><div class="hint">Rate = quoted price / area, rounded up to the nearest ${D.round_to}. Projected area = roof plan, overhang included. The area choice is for the quotation only; materials do not change.</div>
+    <div class="f"><label>Area for the rate</label><select id="amode">${Object.entries(D.area_modes).map(([k, v]) =>
+      `<option value="${k}"${k === (store.quote_cfg.area_mode || "floor") ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></div>
+    ${ln("area", "Area (sq ft)")}${ln("exact", "Rate per sq ft before rounding")}
+    ${ln("rate", `Rate per sq ft (rounded up to ${D.round_to})`, "big")}${ln("est", "Estimated total (area x rate)", "big")}</div>`;
+  $("#amode").onchange = e => { store.quote_cfg.area_mode = e.target.value; persistSoon(); recalc(); };
+  el.querySelectorAll("[data-m]").forEach(i => i.oninput = () => { store.misc[+i.dataset.m][i.dataset.f] = i.value; changed(); });
+  el.querySelectorAll("[data-mdel]").forEach(b => b.onclick = () => { store.misc.splice(+b.dataset.mdel, 1); recost(true); persistSoon(); });
+  $("#addMisc").onclick = () => { store.misc.push({ name: "", rate: "" }); recost(true); persistSoon(); };
+  $("#margin").oninput = e => { S.job.margin = e.target.value; changed(); };
+  fillQuote();
+}
+function fillQuote() {
+  const q = C.quote, set = (k, v, h = "") => { const a = $("#q-" + k); if (a) { a.textContent = v; $("#qh-" + k).textContent = h; } };
+  if (!$("#q-panel")) return;
+  set("panel", q.panel); set("roof", q.roof); set("other", q.other); set("mat", q.mat);
+  set("misc", q.misc, `${store.misc.length} item(s) x ${q.area} sq ft`); set("cost", q.cost);
+  set("profit", q.profit, `${q.margin}% of ${q.cost}`); set("price", q.price);
+  set("area", q.area, q.size); set("exact", q.exact); set("rate", q.rate);
+  set("est", q.est, q.round_diff ? `${q.round_diff} against the quoted price, from rounding` : "");
+  C.misc.forEach((v, i) => { const b = $("#ma" + i); if (b) b.textContent = v; });
+  $("#qmiss").textContent = C.missing.length ? `No rate yet for ${C.missing.length} item(s), counted as 0: ${C.missing.join(", ")}` : "";
+  const pr = $("#p-rate"); if (pr) pr.placeholder = q.rate;
+}
+
+/* ---------- PDF tab ---------- */
+function drawPdf() {
+  const el = $("#tab-pdf"), P = S.pdf, cfg = store.quote_cfg;
+  if (!R.ok) { el.innerHTML = `<div class="err">Enter the room details first.</div>`; return; }
+  const jf = (k, lab, ph = "") => `<div class="f wide"><label>${lab}</label><input data-p="${k}" value="${esc(P[k])}" placeholder="${esc(ph)}"></div>`;
+  const cf = (k, lab, mode = "text") => `<div class="f wide"><label>${lab}</label><input class="y" data-cfg="${k}" inputmode="${mode}" value="${esc(cfg[k])}"></div>`;
+  const ct = (k, lab) => `<div class="mini" style="margin:6px 0"><label>${lab}</label><textarea class="y" rows="2" data-cfg="${k}">${esc(cfg[k])}</textarea></div>`;
+  const t = new Date(), today = `${t.getDate()}-${t.toLocaleString("en-US", { month: "short" })}-${String(t.getFullYear()).slice(2)}`;
+  el.innerHTML = `<div class="card"><h3>What goes into the PDF</h3>
+    <label class="chk"><input type="checkbox" id="p-quote" ${P.quote ? "checked" : ""}>Quotation (your letterhead, page 1)</label>
+    <label class="chk"><input type="checkbox" id="p-materials" ${P.materials ? "checked" : ""}>Material list (installer list, no prices)</label>
+    <label class="chk"><input type="checkbox" id="p-drawings" ${P.drawings ? "checked" : ""}>Drawings (plan, roof, cross section, walls)</label>
+    <div class="hint">Costs, margin, misc items and material rates are never printed.</div></div>
+  <div id="qpart">
+  <div class="card"><h3>Price</h3>
+    <label class="chk"><input type="checkbox" id="p-room" ${P.room_line ? "checked" : ""}>Room line on the quotation (line 1: area x rate, with the room points)</label>
+    <div class="hint">Untick to quote only the extra lines you type below.</div>
+    <div id="rpart">
+    <div class="f"><label>${esc(C.quote.area_label)} (sq ft)</label><b>${esc(C.quote.area)}</b></div>
+    <div class="f"><label>Rate per sq ft<small class="hint" style="display:block">blank = from the Quote tab</small></label><input class="y" id="p-rate" inputmode="decimal" value="${esc(P.rate)}" placeholder="${esc(C.quote.rate)}"></div>
+    <div class="f"><label>Estimated total</label><b id="p-est"></b></div></div></div>
+  <div class="card"><h3>This job</h3>${jf("to", "To")}${jf("att", "Att")}${jf("project", "Project")}${jf("date", "Date", today)}
+    <div class="rpart2">${jf("heading", "Line 1 heading", R.heading)}${jf("sub", "Line 1 sub-line")}</div></div>
+  <div class="card rpart2"><h3>Room points</h3><div class="hint">Untick to leave a point out. White = worked out for this job; yellow = your spec (saved).</div>
+    ${R.points.map(([k, lab, txt]) => `<div class="pt"><label class="chk"><input type="checkbox" data-pon="${k}" ${P.off[k] ? "" : "checked"}>${esc(lab)}</label>
+      <textarea rows="2" data-auto="${k}">${esc(txt)}</textarea><textarea class="y" rows="2" data-spec="${k}" placeholder="spec (saved)">${esc(cfg.spec[k] || "")}</textarea></div>`).join("")}</div>
+  <div class="card"><h3>Extra priced lines (this job)</h3><div class="hint">Blank sqft = lump sum.</div>
+    ${P.extra.map((x, i) => `<div class="oc"><div class="mini"><label>Description</label><input data-x="${i}" data-j="0" value="${esc(x[0])}"></div>
+      <div class="row2" style="margin-top:4px"><div class="mini"><label>Sqft</label><input data-x="${i}" data-j="1" inputmode="decimal" value="${esc(x[1])}"></div>
+      <div class="mini"><label>Rate</label><input data-x="${i}" data-j="2" inputmode="decimal" value="${esc(x[2])}"></div></div></div>`).join("")}
+    <button class="btn alt sm" id="addX">+ Add line</button></div>
+  <div class="card"><h3>Terms (saved)</h3>${ct("notes", "Payment notes (one per line)")}${ct("validity", "Validity")}${ct("completion", "Completion time")}
+    ${ct("exclusions", "Exclusions")}${ct("tax", "Tax / GST")}${ct("bank", "Bank details")}</div>
+  <div class="card"><h3>Prepared by and company (saved)</h3>${cf("prep_name", "Name")}${cf("prep_desig", "Designation")}${cf("prep_mob", "Mobile", "tel")}
+    ${cf("phone", "Company phone", "tel")}${cf("email", "Company email", "email")}</div>
+  </div>
+  <div class="btns"><button class="btn" id="savePdf">Save PDF</button><button class="btn alt" id="sharePdf">Share (WhatsApp…)</button></div>`;
+  const onQ = () => {
+    $("#qpart").style.display = P.quote ? "" : "none";
+    const r = P.room_line !== false;
+    $("#rpart").style.display = r ? "" : "none";
+    el.querySelectorAll(".rpart2").forEach(x => x.style.display = r ? "" : "none");
+  };
+  $("#p-room").onchange = e => { P.room_line = e.target.checked; onQ(); persistSoon(); };
+  $("#addX").onclick = () => { P.extra.push(["", "", ""]); persistSoon(); const y = $("#tab-pdf").scrollTop; drawPdf(); $("#tab-pdf").scrollTop = y; };
+  $("#p-quote").onchange = e => { P.quote = e.target.checked; onQ(); persistSoon(); };
+  $("#p-materials").onchange = e => { P.materials = e.target.checked; persistSoon(); };
+  $("#p-drawings").onchange = e => { P.drawings = e.target.checked; persistSoon(); };
+  $("#p-rate").oninput = e => { P.rate = e.target.value; est(); persistSoon(); };
+  el.querySelectorAll("[data-p]").forEach(i => i.oninput = () => { P[i.dataset.p] = i.value; persistSoon(); });
+  el.querySelectorAll("[data-cfg]").forEach(i => i.oninput = () => { cfg[i.dataset.cfg] = i.value; persistSoon(); });
+  el.querySelectorAll("[data-spec]").forEach(i => i.oninput = () => { cfg.spec[i.dataset.spec] = i.value; persistSoon(); });
+  el.querySelectorAll("[data-pon]").forEach(i => i.onchange = () => { P.off[i.dataset.pon] = !i.checked; persistSoon(); });
+  el.querySelectorAll("[data-x]").forEach(i => i.oninput = () => { P.extra[+i.dataset.x][+i.dataset.j] = i.value; persistSoon(); });
+  $("#savePdf").onclick = () => makePdf(false);
+  $("#sharePdf").onclick = () => makePdf(true);
+  onQ(); est();
+}
+function est() {
+  const r = parseFloat((S.pdf.rate || "").replace(/,/g, "")) || C.quote.rate_num;
+  const e = $("#p-est"); if (e) e.textContent = r ? Math.round(C.quote.area_num * r).toLocaleString("en-US") : "";
+}
+function makePdf(share) {
+  const P = S.pdf, cfg = store.quote_cfg;
+  const pts = R.points.map(([k, lab]) => [k, lab, !P.off[k], $(`[data-auto="${k}"]`).value, cfg.spec[k] || ""]);
+  const name = (P.to.trim() ? P.to.trim().replace(/[\\/:*?"<>|]/g, "") + " - " : "") + R.name + ".pdf";
+  sendFile(name, "application/pdf", () => {
+    let b64;
+    try {
+      b64 = API.make_pdf(JSON.stringify({ quote: P.quote, materials: P.materials, drawings: P.drawings, room_line: P.room_line !== false,
+        rate: P.rate.trim() || String(C.quote.rate_num),
+        to: P.to, att: P.att, project: P.project, date: P.date, heading: P.heading.trim() || R.heading, sub: P.sub,
+        points: pts, extra: P.extra, cfg }));
+    } catch (e) {
+      const m = String(e).trim().split("\n").pop().replace(/^ValueError: /, "");
+      toast(m, 4000); return null;
+    }
+    persist();
+    return b64;
+  }, share);
+}
+
+/* ---------- files: save, share, open ---------- */
+function b64blob(b64, mime) {
+  const bin = atob(b64), u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return new Blob([u], { type: mime });
+}
+/* b64 may be a function that makes the file (returns null if it could not): the laptop asks where first */
+function sendFile(name, mime, b64, share) {
+  if (DESK) return deskFile(name, mime, typeof b64 === "function" ? b64 : () => b64, share);
+  if (typeof b64 === "function") { b64 = b64(); if (!b64) return; }
+  if (A) { share ? A.shareFile(name, mime, b64) : A.saveFile(name, mime, b64); return; }
+  const bin = atob(b64), u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([u], { type: mime })); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  window.lastFile = { name, b64 };
+  toast("Saved " + name);
+}
+async function deskFile(name, mime, make, open) {
+  if (open) {                                   // open it in a new window to look at or print
+    const w = window.open("", "_blank");
+    const b64 = make();
+    if (!b64) { if (w) w.close(); return; }
+    const url = URL.createObjectURL(b64blob(b64, mime));
+    if (w) w.location.href = url; else location.href = url;
+    return;
+  }
+  const ext = "." + name.split(".").pop();
+  let h = null;
+  if (window.showSaveFilePicker) {
+    try {
+      h = await showSaveFilePicker({ suggestedName: name.replace(/[\\/:*?"<>|]/g, "-"), id: "eps-" + ext.slice(1),
+        types: [{ description: { ".pdf": "PDF", ".csv": "CSV (Excel)", ".json": "Backup" }[ext] || "File", accept: { [mime]: [ext] } }] });
+    } catch (e) { if (e.name === "AbortError") return; h = null; }
+  }
+  await new Promise(r => setTimeout(r, 30));     // let the window repaint before the work starts
+  const b64 = make();
+  if (!b64) return;
+  const blob = b64blob(b64, mime);
+  if (h) {
+    try { const w = await h.createWritable(); await w.write(blob); await w.close(); toast("Saved " + h.name); return; }
+    catch (e) { toast("Could not save " + h.name + ": " + (e.message || e) + ". Is it open in another program?", 6000); return; }
+  }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  toast("Saved " + name + " (Downloads folder)");
+}
+window.onSaved = (ok, msg) => toast(ok ? "Saved" + (msg ? ": " + msg : "") : (msg || "Not saved"));
+window.onPicked = text => restoreFrom(text);
+$("#filePick").onchange = async e => { const f = e.target.files[0]; if (f) restoreFrom(await f.text()); e.target.value = ""; };
+function utf8b64(s) { return btoa(unescape(encodeURIComponent(s))); }
+function restoreFrom(text) {
+  let d;
+  try { d = JSON.parse(API.normalise_store(text)); } catch (e) { toast("That file is not a rates or backup file."); return; }
+  const nj = d.jobs || []; delete d.jobs;
+  ask("Restore", `<p>Replace the rates, misc items, added items and quotation settings with the ones in this file?</p>
+    ${nj.length ? `<p>${nj.length} saved job(s) in the file will be added to your list.</p>` : ""}`, "Restore", () => {
+    store = d;
+    const have = new Set(jobs.map(j => j.name + j.saved));
+    for (const j of nj) if (!have.has(j.name + j.saved)) jobs.push(j);
+    persist(); recost(true); drawPdf(); toast("Restored");
+  });
+}
+
+/* ---------- menu: jobs, backup ---------- */
+$("#menuBtn").onclick = menu;
+function menu() {
+  sheet(`<div class="phoneonly"><h3 style="margin:0 0 8px">Invoice</h3>
+    <div class="btns" style="margin-bottom:12px"><button class="btn" id="openInv">Make an invoice…</button></div></div>
+    <div class="phoneonly"><h3 style="margin:0 0 8px">Updates</h3>
+    <div class="btns" style="margin-bottom:12px"><button class="btn alt" id="openUpd">Check for updates…</button></div></div>
+    <h3 style="margin:0 0 8px">Jobs</h3>
+    <div class="btns" style="margin-bottom:6px"><button class="btn" id="saveJob">Save this job</button><button class="btn alt" id="newJob">New job</button></div>
+    <div class="card" id="jobList"><div class="job"><div><b>Sample room</b><small>built in: 12 x 34 ft gable, 2 doors, 2 windows</small></div>
+      <button class="btn alt sm" id="openSample">Open</button><span style="width:32px"></span></div>
+      ${jobs.length ? jobs.map((j, i) => `<div class="job"><div><b>${esc(j.name)}</b><small>${esc(j.saved)}</small></div>
+      <button class="btn alt sm" data-open="${i}">Open</button><button class="x" data-jdel="${i}">✕</button></div>`).join("") : `<div class="hint" style="padding-top:6px">No saved jobs yet.</div>`}</div>
+    <h3 style="margin:14px 0 8px">Backup</h3>
+    <div class="hint">Backup = rates, kg rate, added items, misc items, quotation settings and saved jobs, in one file.
+      Restore also takes the laptop's <b>eps_rates.json</b>.</div>
+    <div class="btns"><button class="btn alt" id="bkSave">Save backup</button><button class="btn alt phoneonly" id="bkShare">Share backup</button>
+      <button class="btn alt" id="bkRestore">Restore…</button></div>
+    <div class="hint" style="margin-top:14px">EPS Calc ${esc(D.version)} · same calculation as the laptop program, version ${esc(D.version)}.</div>`);
+  $("#openUpd").onclick = () => updatesView(null);
+  $("#openInv").onclick = () => { if (DESK) { closeSheet(); showTab("inv"); } else invoiceSheet(); };
+  $("#saveJob").onclick = () => {
+    const def = (S.pdf.to.trim() ? S.pdf.to.trim() + " - " : "") + (R.ok ? R.name.replace("EPS room ", "") : "room");
+    ask("Save job", `<input id="jobName" style="width:100%" value="${esc(S.name || def)}">`, "Save", () => {
+      const name = $("#jobName").value.trim() || def;
+      const t = new Date(), rec = { name, saved: t.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }), room: JSON.parse(JSON.stringify(S)) };
+      rec.room.name = name; S.name = name;
+      const i = jobs.findIndex(j => j.name === name);
+      if (i >= 0) jobs[i] = rec; else jobs.unshift(rec);
+      persist(); toast("Job saved");
+    });
+  };
+  $("#newJob").onclick = () => ask("New job", `<p>Start a new, empty job? The sizes, doors, windows and this job's quoted figures
+    (rate per sq ft, margin, transport, extra lines, To / Att / Project) are cleared. Your saved rates, misc items and terms stay.</p>
+    <p>Save this job first if you need it.</p>`, "New job", () => {
+    S = emptyJob(); fixS(); buildRoom(); recalc(); showTab("room"); toast("New job: type the room sizes");
+  });
+  $("#openSample").onclick = () => ask("Sample room", "<p>Open the sample room? What is on the screen now is replaced. Save this job first if you need it.</p>", "Open", () => {
+    S = sample(); fixS(); buildRoom(); recalc(); showTab("room"); toast("Opened the sample room");
+  });
+  document.querySelectorAll("[data-open]").forEach(b => b.onclick = () => {
+    S = JSON.parse(JSON.stringify(jobs[+b.dataset.open].room)); fixS(); buildRoom(); recalc(); closeSheet(); showTab("room"); toast("Opened " + S.name);
+  });
+  document.querySelectorAll("[data-jdel]").forEach(b => b.onclick = () => {
+    const j = jobs[+b.dataset.jdel];
+    ask("Delete job", `<p>Delete <b>${esc(j.name)}</b>?</p>`, "Delete", () => { jobs.splice(jobs.indexOf(j), 1); persist(); setTimeout(menu, 50); return true; });
+  });
+  const backup = () => utf8b64(JSON.stringify({ ...store, jobs }, null, 1));
+  const bname = () => { const t = new Date(); return `EPS Calc backup ${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}.json`; };
+  $("#bkSave").onclick = () => sendFile(bname(), "application/json", backup(), false);
+  $("#bkShare").onclick = () => sendFile(bname(), "application/json", backup(), true);
+  $("#bkRestore").onclick = () => { closeSheet(); if (A) A.pickFile(); else $("#filePick").click(); };
+}
+
+/* ---------- invoice maker: on its own, not tied to the room ---------- */
+let INV = null;                       // invoice being typed (kept until it is saved)
+function jobLines(j) {                  // invoice lines from a saved job: its room line and extra priced lines
+  const room = JSON.parse(JSON.stringify(j.room)), cur = S;
+  S = room; fixS(); const P = S.pdf;
+  let R2, C2;
+  try {
+    R2 = JSON.parse(API.calc(JSON.stringify({ fields: S.fields, doors: S.doors, windows: S.windows, area_mode: store.quote_cfg.area_mode })));
+    C2 = R2.ok ? JSON.parse(API.cost(JSON.stringify({ store, job: S.job }))) : null;
+  } finally {
+    S = cur;
+    API.calc(JSON.stringify({ fields: S.fields, doors: S.doors, windows: S.windows, area_mode: store.quote_cfg.area_mode }));
+    API.cost(JSON.stringify({ store, job: S.job }));        // the calculator is back on the room on the screen
+  }
+  if (!R2.ok) { toast(`${j.name}: ${R2.error}`, 4000); return null; }
+  const lines = [];
+  if (P.room_line !== false) {
+    const rate = String(P.rate || "").trim() || String(C2.quote.rate_num);
+    lines.push([String(P.heading || "").trim() || R2.heading, String(Math.round(C2.quote.area_num * 100) / 100), "sq ft", rate]);
+  }
+  for (const x of P.extra || []) {
+    if (!String(x[0] || "").trim() && !String(x[2] || "").trim()) continue;
+    const sq = String(x[1] || "").trim();
+    lines.push([String(x[0] || "").trim(), sq, sq ? "sq ft" : "", String(x[2] || "").trim()]);
+  }
+  if (!lines.length) { toast(`${j.name}: no priced lines to add.`, 4000); return null; }
+  return { lines, to: P.to, att: P.att, project: P.project };
+}
+function invoiceSheet() {
+  const cfg = store.quote_cfg;
+  if (!INV) {
+    try { INV = JSON.parse(LS.getItem("eps_inv") || "null"); } catch (e) { INV = null; }
+    if (!INV) INV = { to: "", att: "", project: "", ref: "", date: "", paid: "", lines: [["", "", "", ""], ["", "", "", ""], ["", "", "", ""]] };
+  }
+  INV.no = INV.no || API.invoice_no(JSON.stringify(cfg));
+  const t = new Date(), today = `${t.getDate()}-${t.toLocaleString("en-US", { month: "short" })}-${String(t.getFullYear()).slice(2)}`;
+  const f = (k, lab, ph = "", mode = "text", wide = false) => `<div class="f${wide ? " wide" : ""}"><label>${lab}</label><input data-inv="${k}" inputmode="${mode}" value="${esc(INV[k])}" placeholder="${esc(ph)}"></div>`;
+  const host = DESK ? $("#tab-inv") : null;
+  (host ? h => { host.innerHTML = h; } : sheet)(`<h3 style="margin:0 0 4px">Invoice</h3><div class="hint">Made by hand: any lines, not tied to the room. The number counts up by itself; you can change it.</div>
+    <div class="card ihead">${f("no", "Invoice No")}${f("date", "Date", today)}${f("to", "Bill to", "", "text", true)}${f("att", "Att", "", "text", true)}${f("project", "Project", "", "text", true)}${f("ref", "Ref / PO (optional)", "", "text", true)}</div>
+    <div class="card"><h3>Lines</h3><div class="hint">Blank qty = 1. Blank rate = text only.</div>
+    ${INV.lines.map((x, i) => `<div class="oc invl"><div class="h">Line ${i + 1}<button class="x" data-ldel="${i}">✕</button></div>
+      <div class="mini"><label>Description</label><input data-l="${i}" data-j="0" value="${esc(x[0])}"></div>
+      <div class="row3" style="margin-top:4px"><div class="mini"><label>Qty</label><input data-l="${i}" data-j="1" inputmode="decimal" value="${esc(x[1])}"></div>
+      <div class="mini"><label>UOM</label><input data-l="${i}" data-j="2" value="${esc(x[2])}" placeholder="e.g. nos"></div>
+      <div class="mini"><label>Rate</label><input data-l="${i}" data-j="3" inputmode="decimal" value="${esc(x[3])}"></div></div>
+      <div class="hint" style="text-align:right;margin:4px 0 0" id="la${i}"></div></div>`).join("")}
+    <div class="btns" style="margin-top:6px"><button class="btn alt sm" id="addL" style="flex:none">+ Add line</button>
+      <button class="btn alt sm" id="fromJob" style="flex:none">+ Add from saved job…</button></div></div>
+    <div class="ifoot"><div class="card">${f("paid", "Advance / paid (optional)", "", "decimal")}<div class="q big"><span>Total</span><span id="invTot"></span></div><div class="q b" id="invBal"></div></div>
+    <div class="card"><h3>Notes (saved)</h3><textarea class="y" rows="3" id="invNotes" placeholder="one per line">${esc(cfg.inv_notes || "")}</textarea>
+      <div class="mini" style="margin-top:6px"><label>Bank details (shared with the quotation)</label><textarea class="y" rows="2" id="invBank">${esc(cfg.bank || "")}</textarea></div></div></div>
+    <div class="btns">${DESK ? `<button class="btn red" id="invClose">Start a new invoice</button><button class="btn" id="invSave">Save PDF…</button><button class="btn alt" id="invShare">Open (view / print)</button>`
+      : `<button class="btn alt" id="invClose">Close</button><button class="btn" id="invSave">Save PDF</button><button class="btn alt" id="invShare">Share</button>`}</div>`);
+  const sum = () => {
+    let tot = 0;
+    INV.lines.forEach((x, i) => {
+      const q = x[1].trim() ? parseFloat(x[1].replace(/,/g, "")) : 1, r = parseFloat(String(x[3]).replace(/,/g, ""));
+      const a = isFinite(q) && isFinite(r) ? q * r : null; if (a !== null) tot += a;
+      const el = $("#la" + i); if (el) el.textContent = a !== null ? "Amount " + Math.round(a).toLocaleString("en-US") : "";
+    });
+    const paid = parseFloat(String(INV.paid).replace(/,/g, "")) || 0;
+    $("#invTot").textContent = Math.round(tot).toLocaleString("en-US");
+    $("#invBal").innerHTML = paid ? `<span>Balance due</span><span>${Math.round(tot - paid).toLocaleString("en-US")}</span>` : "";
+  };
+  const keep = () => LS.setItem("eps_inv", JSON.stringify(INV));
+  document.querySelectorAll("[data-inv]").forEach(i => i.oninput = () => { INV[i.dataset.inv] = i.value; sum(); keep(); });
+  document.querySelectorAll("[data-l]").forEach(i => i.oninput = () => { INV.lines[+i.dataset.l][+i.dataset.j] = i.value; sum(); keep(); });
+  const box = () => host || $("#sheet .panel");
+  const redraw = () => { const y = box().scrollTop; invoiceSheet(); box().scrollTop = y; };
+  document.querySelectorAll("[data-ldel]").forEach(b => b.onclick = () => { INV.lines.splice(+b.dataset.ldel, 1); keep(); redraw(); });
+  $("#addL").onclick = () => { INV.lines.push(["", "", "", ""]); keep(); redraw(); };
+  $("#fromJob").onclick = () => {
+    if (!jobs.length) { toast("No saved jobs yet: save a job from the Jobs menu first.", 4000); return; }
+    sheet(`<h3 style="margin:0 0 4px">Add from saved job</h3><div class="hint">Adds the room line (area x rate) and the job's extra priced lines.
+      You can change or delete any line afterwards.</div>
+      <div class="card">${jobs.map((j, i) => `<div class="job"><div><b>${esc(j.name)}</b><small>${esc(j.saved)}</small></div>
+        <button class="btn sm" data-pick="${i}">Add</button></div>`).join("")}</div>
+      <div class="btns"><button class="btn alt" id="pickNo">Cancel</button></div>`);
+    $("#pickNo").onclick = () => { if (DESK) closeSheet(); else invoiceSheet(); };
+    document.querySelectorAll("[data-pick]").forEach(b => b.onclick = () => {
+      const r = jobLines(jobs[+b.dataset.pick]);
+      if (!r) return;
+      INV.lines = INV.lines.filter(x => x.some(v => String(v).trim()));
+      INV.lines.push(...r.lines);
+      for (const k of ["to", "att", "project"]) if (!String(INV[k] || "").trim() && r[k]) INV[k] = r[k];
+      keep();
+      if (DESK) closeSheet();
+      invoiceSheet();
+      toast(`Added ${r.lines.length} line(s) from ${jobs[+b.dataset.pick].name}`);
+    });
+  };
+  $("#invNotes").oninput = e => { cfg.inv_notes = e.target.value; persistSoon(); };
+  $("#invBank").oninput = e => { cfg.bank = e.target.value; persistSoon(); };
+  $("#invClose").onclick = DESK ? () => ask("New invoice", "<p>Clear this invoice and start a new one? It has not been saved as a PDF.</p>", "Clear", () => {
+    INV = null; LS.removeItem("eps_inv"); invoiceSheet();
+  }) : closeSheet;
+  const go = share => {
+    sendFile(`Invoice ${String(INV.no || "").trim() || API.invoice_no(JSON.stringify(cfg))}`.replace(/[\\/:*?"<>|]/g, "-") + ".pdf", "application/pdf", () => {
+      let r;
+      try { r = JSON.parse(API.invoice(JSON.stringify({ ...INV, notes: cfg.inv_notes || "", bank: cfg.bank || "", cfg }))); }
+      catch (e) { toast(String(e).trim().split("\n").pop().replace(/^ValueError: /, ""), 4000); return null; }
+      if (r.prefix !== undefined) { cfg.inv_prefix = r.prefix; cfg.inv_next = r.next; }
+      persist();
+      INV = null; LS.removeItem("eps_inv");
+      if (DESK) invoiceSheet(); else closeSheet();
+      return r.pdf;
+    }, share);
+  };
+  $("#invSave").onclick = () => go(false);
+  $("#invShare").onclick = () => go(true);
+  sum();
+}
+
+document.addEventListener("visibilitychange", () => { if (document.hidden && API) persist(); });
+/* ---------- Drawings tab: one page at a time; swipe or buttons; pinch, + - to zoom ---------- */
+let dPage = 0, dZoom = 1, dCache = {};
+const NPAGES = 6;
+function drawPage() {
+  const pic = $("#dpic");
+  if (!R || !R.ok) { $("#dTitle").textContent = "Drawings"; pic.innerHTML = `<div class="err" style="margin:10px">${esc(R ? R.error : "")}</div>`; return; }
+  if (!dCache[dPage]) dCache[dPage] = JSON.parse(API.drawing(dPage));
+  const [name, svg] = dCache[dPage];
+  $("#dTitle").innerHTML = `${esc(name)}<small>${dPage + 1} of ${NPAGES}</small>`;
+  pic.innerHTML = svg;
+  setZoom(1);
+  $("#dview").scrollTo(0, 0);
+}
+function turn(k) { dPage = (dPage + k + NPAGES) % NPAGES; drawPage(); }
+function setZoom(z, mx, my) {                    // keep the point under (mx, my) of the view in place
+  const v = $("#dview"), old = dZoom;
+  dZoom = Math.min(6, Math.max(1, z));
+  if (mx === undefined) { mx = v.clientWidth / 2; my = v.clientHeight / 2; }
+  const px = (v.scrollLeft + mx) / old, py = (v.scrollTop + my) / old;
+  $("#dpic").style.width = (dZoom * 100) + "%";
+  if (DESK) $("#dpic").style.height = (dZoom * 100) + "%";     // the laptop: the whole drawing fits the window
+  v.scrollLeft = px * dZoom - mx; v.scrollTop = py * dZoom - my;
+}
+$("#dPrev").onclick = () => turn(-1);
+$("#dNext").onclick = () => turn(1);
+$("#dIn").onclick = () => setZoom(dZoom * 1.5);
+$("#dOut").onclick = () => setZoom(dZoom / 1.5);
+(() => {
+  const v = $("#dview");
+  let pinch = null, swipe = null, lastTap = 0;
+  const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  v.addEventListener("touchstart", e => {
+    if (e.touches.length === 2) {
+      const r = v.getBoundingClientRect();
+      pinch = { d: dist(e.touches), z: dZoom, mx: (e.touches[0].clientX + e.touches[1].clientX) / 2 - r.left,
+                my: (e.touches[0].clientY + e.touches[1].clientY) / 2 - r.top };
+      swipe = null;
+    } else if (e.touches.length === 1) {
+      swipe = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() };
+    }
+  }, { passive: true });
+  v.addEventListener("touchmove", e => {
+    if (pinch && e.touches.length === 2) { e.preventDefault(); setZoom(pinch.z * dist(e.touches) / pinch.d, pinch.mx, pinch.my); }
+  }, { passive: false });
+  v.addEventListener("touchend", e => {
+    if (pinch) { if (e.touches.length === 0) pinch = null; return; }
+    if (!swipe) return;
+    const t = e.changedTouches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y;
+    if (dZoom < 1.05 && Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy) && Date.now() - swipe.t < 700) turn(dx < 0 ? 1 : -1);
+    else if (Math.abs(dx) < 10 && Math.abs(dy) < 10) {
+      if (Date.now() - lastTap < 320) { setZoom(1); v.scrollTo(0, 0); lastTap = 0; } else lastTap = Date.now();
+    }
+    swipe = null;
+  });
+})();
+
+/* ---------- updates: laptop = the update kit (zip, backups, restart); phone = download the APK, Android installs it ---------- */
+let UPD = null;                         // last check: {available, latest, current, notes, ...} or {error}
+function updatesView(host) {
+  const put = host ? h => { host.innerHTML = h; } : sheet;
+  const cur = DESK ? D.version_full : D.version_full;
+  const res = !UPD ? "" : UPD.error ? `<div class="err">${esc(UPD.error)}</div>`
+    : UPD.available ? `<div class="upnew"><b>Version ${esc(UPD.latest)} is available</b> (you have ${esc(cur)}).
+        ${UPD.notes ? `<div class="notes" style="margin:8px 0 0;white-space:pre-wrap">${esc(UPD.notes)}</div>` : ""}
+        <div class="btns"><button class="btn" id="updGo">${DESK ? "Install now" : "Download and install"}</button></div>
+        <div class="hint" style="margin-top:6px">${DESK ? "Your rates, jobs and invoices are not touched. The program restarts by itself; the old version is kept as a backup below."
+          : "Android then asks: Do you want to update this app? Tap Install. Your rates and jobs stay. The first time, Android may ask you to allow installs from EPS Calc."}</div></div>`
+    : `<div class="upok">You have the newest version (${esc(cur)}).</div>`;
+  put(`<h3 style="margin:0 0 6px">Updates</h3>
+    <div class="card"><div class="q b"><span>This is EPS Calc</span><span>version ${esc(cur)}</span></div>
+      <div class="btns"><button class="btn" id="updCheck">Check for updates</button></div>
+      <div id="updMsg" class="hint" style="margin-top:6px"></div>${res}
+      <label class="chk"><input type="checkbox" id="updAuto" ${SET.check_on_start ? "checked" : ""}>Check for updates when EPS Calc opens</label></div>
+    ${DESK ? `<div class="card"><h3>Update from a file</h3><div class="hint">For an update zip you were sent (no internet needed).</div>
+      <div class="btns"><button class="btn alt" id="updFile" style="flex:none">Update from a file…</button></div>
+      <input type="file" id="updPick" accept=".zip,application/zip" class="hide"></div>
+    <div class="card"><h3>Backups (the program before each update)</h3><div id="updBk" class="hint">…</div></div>` : ""}
+    <div class="card"><h3>Update link</h3><div class="hint">Where new versions are published (GitHub). Change it only if told to.</div>
+      <input id="updUrl" style="width:100%" value="${esc(SET.update_url)}">
+      <div class="btns"><button class="btn alt sm" id="updReset" style="flex:none">Back to the normal link</button></div></div>
+    ${host ? "" : `<div class="btns"><button class="btn alt" id="updClose">Close</button></div>`}`);
+  $("#updCheck").onclick = () => checkUpdate(false, host);
+  $("#updAuto").onchange = e => { SET.check_on_start = e.target.checked; saveSet(); };
+  $("#updUrl").onchange = e => { SET.update_url = e.target.value.trim() || UPDATE_URL; saveSet(); };
+  $("#updReset").onclick = () => { SET.update_url = UPDATE_URL; saveSet(); updatesView(host); };
+  if (!host) $("#updClose").onclick = closeSheet;
+  if ($("#updGo")) $("#updGo").onclick = () => installUpdate(host);
+  if (DESK) {
+    $("#updFile").onclick = () => $("#updPick").click();
+    $("#updPick").onchange = e => {
+      const f = e.target.files[0]; if (!f) return;
+      ask("Update from a file", `<p>Install <b>${esc(f.name)}</b>? The program restarts by itself; your files are not touched.</p>`, "Install", () => {
+        const r = new FileReader();                    // a data: URL, as the kit says (no String.fromCharCode on big files)
+        r.onload = () => updPost("file", { b64: r.result }, host);
+        r.readAsDataURL(f);
+      });
+    };
+    fetch("/api/update/backups", { method: "POST", body: "{}" }).then(r => r.json()).then(r => {
+      const el = $("#updBk"); if (!el) return;
+      el.innerHTML = !r.ok ? esc(r.error) : !r.backups.length ? "No backups yet: one is made before every update." :
+        r.backups.map(n => `<div class="job"><div><b>${esc(n.replace(/^v/, "Version ").replace(/_(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)\d\d$/, ", saved $3-$2-$1 $4:$5"))}</b></div>
+          <button class="btn alt sm" data-rb="${esc(n)}">Restore</button></div>`).join("");
+      el.querySelectorAll("[data-rb]").forEach(b => b.onclick = () => ask("Restore",
+        `<p>Go back to <b>${esc(b.dataset.rb)}</b>? The program restarts by itself; your files are not touched.</p>`, "Restore",
+        () => updPost("rollback", { name: b.dataset.rb }, host)));
+    }).catch(() => {});
+  }
+}
+function updMsg(t) { const m = $("#updMsg"); if (m) m.textContent = t; }
+function updBadge() {
+  const b = $("#updBtn");
+  b.classList.toggle("hide", !(UPD && UPD.available));
+  if (UPD && UPD.available) b.textContent = "Update " + UPD.latest + " available";
+}
+function plainError(e) {
+  e = String(e || "");
+  if (/\b404\b/.test(e)) return "Nothing is published at the update link yet. If a new version was just released, try again in a few minutes.";
+  if (/getaddrinfo|Name or service|resolve|timed out|timeout|Network is unreachable|No address|UnknownHost|connect/i.test(e))
+    return "No internet connection, or GitHub could not be reached. Try again later.";
+  return e;
+}
+function checkUpdate(quiet, host) {
+  updMsg("Checking…");
+  const done = r => {
+    if (r.error) r.error = plainError(r.error);
+    UPD = r; updBadge();
+    if (quiet) return;
+    const open = DESK ? $("#tab-upd").classList.contains("on") : !$("#sheet").classList.contains("hide") && $("#updCheck");
+    if (open) updatesView(DESK ? $("#tab-upd") : null);
+  };
+  if (DESK) {
+    fetch("/api/update/check", { method: "POST", body: JSON.stringify({ url: SET.update_url }) }).then(r => r.json())
+      .then(r => done(r.ok ? r : { error: r.error })).catch(e => done({ error: "EPS Calc could not be reached." }));
+  } else if (A && A.checkUpdate) {
+    window.onUpdateInfo = txt => {
+      let j; try { j = JSON.parse(txt); } catch (e) { j = { error: "The update information could not be read." }; }
+      if (j.error) return done({ error: j.error });
+      const latest = j.apk_version || j.version;
+      if (!j.apk) return done({ error: "This release has no phone app (APK) yet." });
+      done({ available: newer(latest, D.version_full), latest, current: D.version_full, notes: j.notes || "", apk: j.apk, apk_sha256: j.apk_sha256 || "" });
+    };
+    A.checkUpdate(SET.update_url);
+  } else done({ error: "This copy of EPS Calc cannot update itself." });
+}
+function updPost(action, body, host) {
+  updMsg(action === "rollback" ? "Restoring…" : "Downloading and installing… please wait.");
+  const old = D.version_full;
+  fetch("/api/update/" + action, { method: "POST", body: JSON.stringify(body) }).then(r => r.json()).then(r => {
+    if (!r.ok) { UPD = { error: r.error }; updatesView(host); toast(r.error, 6000); return; }
+    sheet(`<h3 style="margin:0 0 8px">${action === "rollback" ? "Restoring" : "Updating"} to version ${esc(r.version)}</h3>
+      <p>EPS Calc is restarting. This window reloads by itself in a few seconds.</p>${r.note ? `<p class="miss">${esc(r.note)}</p>` : ""}`);
+    persist();
+    waitRestart(old);
+  }).catch(() => toast("EPS Calc could not be reached.", 5000));
+}
+async function waitRestart(oldVersion) {           // from the kit: wait for the new program, then reload
+  await new Promise(r => setTimeout(r, 2500));
+  for (let i = 0; i < 80; i++) {
+    try { const p = await (await fetch("/api/ping", { cache: "no-store" })).json();
+          if (p.version !== oldVersion || p.pid !== START_PID) return location.reload(); } catch (e) { /* still restarting */ }
+    await new Promise(r => setTimeout(r, 1000));
+  }
+  location.reload();
+}
+function installUpdate(host) {
+  if (DESK) return ask("Install update", `<p>Install version <b>${esc(UPD.latest)}</b> now? EPS Calc restarts by itself.
+    Your rates, jobs and invoices are not touched.</p>`, "Install", () => updPost("install", {}, host));
+  persist();
+  window.onUpdateProgress = t => updMsg(t);
+  window.onUpdateDone = (ok, t) => { updMsg(t); if (!ok) toast(t, 6000); };
+  updMsg("Downloading…");
+  A.installUpdate(UPD.apk, UPD.apk_sha256);
+}
+
+/* ---------- laptop only: undo / redo, arrow keys in the boxes, keys for the drawings ---------- */
+let hist = [], histI = -1, histOff = false;
+function snap() { return JSON.stringify([S.fields, S.doors, S.windows]); }
+function record() {
+  if (!DESK || histOff) return;
+  const s = snap();
+  if (histI >= 0 && hist[histI] === s) return;
+  hist.splice(histI + 1); hist.push(s);
+  if (hist.length > 200) hist.shift();
+  histI = hist.length - 1;
+  undoState();
+}
+function undoState() {
+  const u = $("#hUndo"), r = $("#hRedo");
+  if (u) u.disabled = histI <= 0; if (r) r.disabled = histI >= hist.length - 1;
+}
+function stepHist(k) {
+  if (calcT) { clearTimeout(calcT); calcT = null; recalc(); }      // settle typing in progress first
+  const i = histI + k;
+  if (i < 0 || i >= hist.length) return;
+  histI = i;
+  const [f, d, w] = JSON.parse(hist[i]), act = document.activeElement, key = act && act.id;
+  S.fields = f; S.doors = d; S.windows = w;
+  histOff = true; buildRoom(); recalc(); histOff = false;
+  undoState(); showTab("room");
+  if (key && $("#" + key)) $("#" + key).focus();
+}
+const NUDGE = { span: "len", length: "len", eave: "len", ridge: "len", overhang: "len", roof_len: "len", bays: "len", parts: "len",
+  thick: "num", thick_p: "num", thick_r: "num", col_mm: "num", purlin_mm: "num", brace_mm: "num", spare: "int" };
+function nudgeKey(e) {
+  const el = e.target;
+  if (!DESK || (e.key !== "ArrowUp" && e.key !== "ArrowDown") || el.tagName !== "INPUT" || e.altKey || e.shiftKey) return;
+  let mode = null, blank = "";
+  if (el.dataset.k && NUDGE[el.dataset.k]) {
+    mode = NUDGE[el.dataset.k];
+    if (el.id === "f-" + el.dataset.k && R && R.ok) {
+      blank = { ridge: R.auto.ridge, overhang: R.auto.overhang, roof_len: R.auto.roof_len, thick_p: S.fields.thick, thick_r: S.fields.thick }[el.dataset.k] || "";
+    }
+  } else if (el.dataset.o) mode = "len";
+  if (!mode) return;
+  e.preventDefault();
+  let r;
+  try { r = JSON.parse(API.nudge(JSON.stringify({ s: el.value, pos: el.selectionStart ?? el.value.length, mode,
+                                                 up: e.key === "ArrowUp", fine: e.ctrlKey, blank: String(blank || "") }))); }
+  catch (err) { return; }
+  if (r.s === el.value) return;
+  el.value = r.s; el.setSelectionRange(r.pos, r.pos);
+  el.dispatchEvent(new Event("input"));
+}
+$("#updBtn").onclick = () => DESK ? showTab("upd") : updatesView(null);
+if (DESK) {
+  $("#hUndo").onclick = () => stepHist(-1);
+  $("#hRedo").onclick = () => stepHist(1);
+  $("#hClear").onclick = clearAll;
+  $("#tab-room").addEventListener("keydown", nudgeKey);
+  $("#dhint").textContent = "Keys \u2190 \u2192 for the next drawing. Ctrl + mouse wheel or + \u2212 to zoom, double-click to fit. " +
+    "Hold the left mouse button to drag the drawing.";
+  document.addEventListener("keydown", e => {
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+    if (e.key === "Escape" && !$("#sheet").classList.contains("hide")) { closeSheet(); return; }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && $("#tab-room").classList.contains("on") && $("#sheet").classList.contains("hide")) {
+      const k = e.key.toLowerCase();
+      if (k === "z" && !e.shiftKey) { e.preventDefault(); stepHist(-1); return; }
+      if (k === "y" || (k === "z" && e.shiftKey)) { e.preventDefault(); stepHist(1); return; }
+    }
+    if (!typing && document.body.classList.contains("drawing")) {
+      if (e.key === "ArrowLeft" || e.key === "PageUp") { e.preventDefault(); turn(-1); }
+      else if (e.key === "ArrowRight" || e.key === "PageDown") { e.preventDefault(); turn(1); }
+      else if (e.key === "+" || e.key === "=") setZoom(dZoom * 1.25);
+      else if (e.key === "-") setZoom(dZoom / 1.25);
+      else if (e.key === "0" || e.key === "Home") setZoom(1);
+    }
+  });
+  const v = $("#dview");
+  v.addEventListener("wheel", e => {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    const r = v.getBoundingClientRect();
+    setZoom(dZoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15), e.clientX - r.left, e.clientY - r.top);
+  }, { passive: false });
+  v.addEventListener("dblclick", () => { setZoom(1); v.scrollTo(0, 0); });
+  let drag = null;
+  v.addEventListener("mousedown", e => { if (e.button === 0) { drag = { x: e.clientX, y: e.clientY, l: v.scrollLeft, t: v.scrollTop }; v.classList.add("grab"); e.preventDefault(); } });
+  addEventListener("mousemove", e => { if (drag) { v.scrollLeft = drag.l - (e.clientX - drag.x); v.scrollTop = drag.t - (e.clientY - drag.y); } });
+  addEventListener("mouseup", () => { drag = null; v.classList.remove("grab"); });
+}
+
+window.onBack = () => {                  // phone back button: close a sheet first, then leave the app
+  if (!$("#sheet").classList.contains("hide")) { closeSheet(); return true; }
+  if (window.API) persist();
+  return false;
+};
+
+start();

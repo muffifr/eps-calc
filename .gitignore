@@ -1,0 +1,9 @@
+# never in the repo: the signing key (anyone with it could publish "updates" in your name)
+*.keystore
+*.jks
+# the user's files and local leftovers
+data/
+__pycache__/
+*.pyc
+apk_source/build/
+apk_source/pyodide_package/
