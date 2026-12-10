@@ -107,11 +107,14 @@ function opened() {
   if (!S || !S.fields) S = sample();
   try { SET = { ...SET, ...JSON.parse(LS.getItem("eps_settings") || "{}") }; } catch (e) { /* defaults */ }
   if (!SET.update_url) SET.update_url = UPDATE_URL;
+  try { SYNC = { ...SYNC, ...JSON.parse(LS.getItem("eps_sync") || "{}") }; } catch (e) { /* defaults */ }
+  if (!SYNC.device) SYNC.device = DESK ? "Laptop" : "Phone";
   fixS();
   buildRoom();
   recalc();
   $("#splash").classList.add("hide");
   if (SET.check_on_start && (DESK || (A && A.checkUpdate))) setTimeout(() => checkUpdate(true), 1500);
+  if (syncOn()) setTimeout(() => { pricesPull(false); invPush(); }, 800);
 }
 function saveSet() { LS.setItem("eps_settings", JSON.stringify(SET)); }
 async function startDesk() {
@@ -465,6 +468,7 @@ function drawRates() {
       <button class="x" data-cdel="${i}">✕</button></div></div></div></div>`).join("")}
       <button class="btn alt sm" id="addCustom">+ Add item</button></div>
     <div class="tot" id="rtot">${esc(C.total)}</div>`;
+  el.insertAdjacentHTML("afterbegin", lockBar());
   $("#kg").oninput = e => { store.kg_rate = e.target.value; changed(); };
   el.querySelectorAll("[data-pipe]").forEach(i => i.oninput = () => {
     if (i.value.trim()) store.pipe_rates[i.dataset.pipe] = i.value; else delete store.pipe_rates[i.dataset.pipe];
@@ -477,6 +481,7 @@ function drawRates() {
   el.querySelectorAll("[data-c]").forEach(i => i.oninput = () => { store.custom[+i.dataset.c][i.dataset.f] = i.value; changed(); });
   el.querySelectorAll("[data-cdel]").forEach(b => b.onclick = () => { store.custom.splice(+b.dataset.cdel, 1); recost(true); persistSoon(); });
   $("#addCustom").onclick = () => { store.custom.push({ name: "", uom: "units", qty: "1", rate: "" }); recost(true); persistSoon(); };
+  lockPrices(el);
 }
 function changed() { recost(false); persistSoon(); }
 function fillCosts() {
@@ -513,6 +518,7 @@ function drawQuote() {
   el.querySelectorAll("[data-mdel]").forEach(b => b.onclick = () => { store.misc.splice(+b.dataset.mdel, 1); recost(true); persistSoon(); });
   $("#addMisc").onclick = () => { store.misc.push({ name: "", rate: "" }); recost(true); persistSoon(); };
   $("#margin").oninput = e => { S.job.margin = e.target.value; changed(); };
+  lockPrices(el);
   fillQuote();
 }
 function fillQuote() {
@@ -781,8 +787,10 @@ function invTotal(inv) {
 }
 function logInvoice(inv, no, date) {
   const log = invLog().filter(e => e.no !== no);
-  log.unshift({ ...JSON.parse(JSON.stringify(inv)), no, date, saved: undefined, total: invTotal(inv), at: new Date().toISOString() });
+  const entry = { ...JSON.parse(JSON.stringify(inv)), no, date, saved: undefined, total: invTotal(inv), at: new Date().toISOString(), by: SYNC.device || "" };
+  log.unshift(entry);
   LS.setItem("eps_inv_log", JSON.stringify(log));
+  syncQueue({ op: "put", entry });
 }
 const UOMS = ["sq ft", "rft", "ft", "pcs", "nos", "kg", "ton", "m", "sq m", "set", "lot", "job", "day", "L.S"];
 function uomBox(i, v) {                 // fixed units in a list; "Other" lets you type your own (an old typed unit shows as typed)
@@ -791,8 +799,9 @@ function uomBox(i, v) {                 // fixed units in a list; "Other" lets y
   return `<select data-uom="${i}"><option value=""${v ? "" : " selected"}>–</option>${UOMS.map(u => `<option${u === v ? " selected" : ""}>${esc(u)}</option>`).join("")}<option value="__other">Other (type)…</option></select>`;
 }
 const moveBtns = (attr, i, n) => `<span class="mv"><button class="mvb" data-${attr}="${i},-1" title="Move up" ${i ? "" : "disabled"}>▲</button><button class="mvb" data-${attr}="${i},1" title="Move down" ${i < n - 1 ? "" : "disabled"}>▼</button></span>`;
-function invoiceSheet() {
+function invoiceSheet(fromSync) {
   const cfg = store.quote_cfg;
+  if (!fromSync && syncOn()) invPull().then(ch => { if (ch && (DESK ? $("#tab-inv").classList.contains("on") : $("#invLog"))) { if (!INV.saved && !INV.lines.some(x => x.some(v => String(v).trim()))) INV.no = ""; invoiceSheet(true); } });
   if (!INV) {
     try { INV = JSON.parse(LS.getItem("eps_inv") || "null"); } catch (e) { INV = null; }
     if (!INV) INV = { to: "", att: "", project: "", ref: "", date: "", paid: "", lines: [["", "", "", ""], ["", "", "", ""], ["", "", "", ""]] };
@@ -859,7 +868,8 @@ function invoiceSheet() {
     el.querySelectorAll("[data-logdel]").forEach(b => b.onclick = () => {
       const e = invLog()[+b.dataset.logdel]; if (!e) return;
       ask("Delete from the log", `<p>Delete invoice ${esc(e.no)} (${esc(e.to || "")}) from the log? The PDF you saved is not touched.</p>`, "Delete", () => {
-        LS.setItem("eps_inv_log", JSON.stringify(invLog().filter(x => x.no !== e.no || x.at !== e.at))); showLog();
+        LS.setItem("eps_inv_log", JSON.stringify(invLog().filter(x => x.no !== e.no || x.at !== e.at)));
+        syncQueue({ op: "del", no: e.no, at: e.at }); invPush(); showLog();
       });
     });
   };
@@ -923,7 +933,7 @@ function invoiceSheet() {
   const commit = (r, msg) => {
     const nOld = parseInt(cfg.inv_next, 10);   // the counter only moves forward (saving an old number again leaves it)
     if (r.prefix !== undefined && (r.prefix !== cfg.inv_prefix || !(nOld >= parseInt(r.next, 10)))) {
-      cfg.inv_prefix = r.prefix; cfg.inv_next = r.next; cfg.inv_width = r.width;
+      cfg.inv_prefix = r.prefix; cfg.inv_next = r.next; cfg.inv_width = r.width; cfg.inv_at = new Date().toISOString();
     }
     persist();
     INV.no = r.no; INV.saved = r.no; keep();
@@ -931,6 +941,16 @@ function invoiceSheet() {
     logInvoice(INV, r.no, String(INV.date || "").trim() || `${t_.getDate()}-${t_.toLocaleString("en-US", { month: "short" })}-${String(t_.getFullYear()).slice(2)}`);
     if (DESK) { const y = box().scrollTop; invoiceSheet(); box().scrollTop = y; if (msg) toast(msg, 4000); }
     else { closeSheet(); toast(msg || `Saved invoice ${r.no}. It stays open until you start a new one.`, 4000); }
+    invPush();
+  };
+  // a number already in the log (and not the invoice that was opened from it): warn, but allow overwriting it
+  const guard = fn => {
+    const no = String(INV.no || "").trim() || API.invoice_no(JSON.stringify(cfg));
+    const old = INV.saved === no ? null : invLog().find(e => e.no === no);
+    if (!old) return fn();
+    ask("Invoice number already used", `<p><b>${esc(no)}</b> was already used: ${esc(old.to || "")} · ${esc(old.date || "")} ·
+      ${Math.round(old.total || 0).toLocaleString("en-US")}${old.by ? " · " + esc(old.by) : ""}.</p><p>Overwrite it with this invoice
+      (for example a new version of the same invoice)? The old one is replaced in the log.</p>`, "Overwrite", () => { fn(); });
   };
   const go = share => {
     sendFile(`Invoice ${String(INV.no || "").trim() || API.invoice_no(JSON.stringify(cfg))}`.replace(/[\\/:*?"<>|]/g, "-") + ".pdf", "application/pdf", () => {
@@ -938,9 +958,9 @@ function invoiceSheet() {
       commit(r); return r.pdf;
     }, share);
   };
-  $("#invSave").onclick = () => go(false);
-  $("#invShare").onclick = () => go(true);
-  $("#invKeep").onclick = () => { const r = make(); if (r) commit(r, `Saved invoice ${r.no} in the log (no PDF made).`); };
+  $("#invSave").onclick = () => guard(() => go(false));
+  $("#invShare").onclick = () => guard(() => go(true));
+  $("#invKeep").onclick = () => guard(() => { const r = make(); if (r) commit(r, `Saved invoice ${r.no} in the log (no PDF made).`); });
   sum();
 }
 
@@ -1022,11 +1042,13 @@ function updatesView(host) {
       <div class="btns"><button class="btn alt" id="updFile" style="flex:none">Update from a file…</button></div>
       <input type="file" id="updPick" accept=".zip,application/zip" class="hide"></div>
     <div class="card"><h3>Backups (the program before each update)</h3><div id="updBk" class="hint">…</div></div>` : ""}
+    ${syncCard()}
     <div class="card"><h3>Update link</h3><div class="hint">Where new versions are published (GitHub). Change it only if told to.</div>
       <input id="updUrl" style="width:100%" value="${esc(SET.update_url)}">
       <div class="btns"><button class="btn alt sm" id="updReset" style="flex:none">Back to the normal link</button></div></div>
     ${host ? "" : `<div class="btns"><button class="btn alt" id="updClose">Close</button></div>`}`);
   $("#updCheck").onclick = () => checkUpdate(false, host);
+  syncCardWire(host);
   $("#updAuto").onchange = e => { SET.check_on_start = e.target.checked; saveSet(); };
   $("#updUrl").onchange = e => { SET.update_url = e.target.value.trim() || UPDATE_URL; saveSet(); };
   $("#updReset").onclick = () => { SET.update_url = UPDATE_URL; saveSet(); updatesView(host); };
@@ -1213,3 +1235,195 @@ window.onBack = () => {                  // phone back button: close a sheet fir
 };
 
 start();
+
+/* phone numbers (company phone, prepared-by mobile) tidy to 0321 1234567 when you leave the box */
+document.addEventListener("focusout", e => {
+  const i = e.target, k = i && i.dataset && i.dataset.cfg;
+  if (!API || (k !== "phone" && k !== "prep_mob") || !i.value.trim()) return;
+  const v = API.fmt_phone(i.value);
+  if (v !== i.value) { i.value = v; store.quote_cfg[k] = v; persistSoon(); }
+});
+
+/* ---------- online sync through a private GitHub repo: price list and invoice numbers ----------
+   Settings (repo, key, device name) are kept on this device only (eps_sync), never in a backup or in the app.
+   prices.json  = { rates, kg_rate, pipe_rates, custom, misc, at, by }
+   invoices.json = { last: { prefix, next, width, at }, log: [invoice entries], at } */
+const SYNC_REPO = "muffifr/eps-calc-data", PRICE_PIN = "0000";
+let SYNC = { repo: SYNC_REPO, token: "", device: "", api: "https://api.github.com", prices_at: "", prices_by: "", prices_dirty: false };
+let PRICE_EDIT = false;
+const syncOn = () => !!(SYNC.token && SYNC.repo);
+const saveSync = () => LS.setItem("eps_sync", JSON.stringify(SYNC));
+const b64enc = s => btoa(unescape(encodeURIComponent(s)));
+const b64dec = s => decodeURIComponent(escape(atob(String(s).replace(/\s/g, ""))));
+const nice = iso => { if (!iso) return ""; const d = new Date(iso); return isNaN(d) ? iso :
+  `${d.getDate()}-${d.toLocaleString("en-US", { month: "short" })}-${String(d.getFullYear()).slice(2)} ${d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`; };
+async function gh(path, opt = {}) {
+  const r = await fetch(`${SYNC.api.replace(/\/$/, "")}/repos/${SYNC.repo}${path}`, { cache: "no-store", ...opt,
+    headers: { Accept: "application/vnd.github+json", Authorization: "Bearer " + SYNC.token, ...(opt.body ? { "Content-Type": "application/json" } : {}) } });
+  return r;
+}
+async function ghGet(file) {                       // -> { data, sha } ; data null when the file is not there yet
+  const r = await gh(`/contents/${file}`);
+  if (r.status === 404) return { data: null, sha: null };
+  if (!r.ok) throw new Error(ghErr(r.status));
+  const j = await r.json();
+  return { data: JSON.parse(b64dec(j.content)), sha: j.sha };
+}
+async function ghPut(file, data, sha, msg) {       // -> true, or false when someone else wrote first (try again)
+  const r = await gh(`/contents/${file}`, { method: "PUT", body: JSON.stringify({ message: msg, content: b64enc(JSON.stringify(data, null, 1)), ...(sha ? { sha } : {}) }) });
+  if (r.status === 409 || r.status === 422) return false;
+  if (!r.ok) throw new Error(ghErr(r.status));
+  return true;
+}
+const ghErr = st => st === 401 ? "the GitHub key is wrong or has expired" : st === 403 ? "the GitHub key may not write to the data repo"
+  : st === 404 ? "the data repo was not found (check its name, and that the key may use it)" : "GitHub answered " + st;
+const offline = e => /fetch|network|load failed/i.test(String(e && e.message || e));
+
+/* prices */
+const priceData = () => ({ rates: store.rates, kg_rate: store.kg_rate, pipe_rates: store.pipe_rates, custom: store.custom, misc: store.misc });
+async function pricesPull(loud) {
+  if (!syncOn()) return;
+  if (PRICE_EDIT || SYNC.prices_dirty) { if (loud) toast("Your price changes are not uploaded yet: upload them first."); return; }
+  try {
+    const { data } = await ghGet("prices.json");
+    if (!data) { if (loud) toast("No price list on GitHub yet. Edit prices and upload them once."); return; }
+    if (data.at && data.at !== SYNC.prices_at) {
+      for (const k of ["rates", "pipe_rates"]) if (data[k] && typeof data[k] === "object") store[k] = data[k];
+      for (const k of ["custom", "misc"]) if (Array.isArray(data[k])) store[k] = data[k];
+      if (data.kg_rate) store.kg_rate = String(data.kg_rate);
+      SYNC.prices_at = data.at; SYNC.prices_by = data.by || ""; saveSync(); persist();
+      if (R && R.ok) recost(true);
+      toast(`Prices updated from GitHub (${data.by || "another device"}, ${nice(data.at)}).`, 4000);
+    } else if (loud) toast("Prices are up to date.");
+  } catch (e) { if (loud) toast(offline(e) ? "No internet: using the prices on this device." : "Prices not fetched: " + e.message, 5000); }
+}
+async function pricesPush(force) {
+  try {
+    const { data, sha } = await ghGet("prices.json");
+    if (!force && data && data.at && data.at !== SYNC.prices_at) {
+      ask("Prices changed on another device", `<p>${esc(data.by || "Another device")} uploaded prices on ${esc(nice(data.at))}, after this device last got them.</p>
+        <p><b>Upload mine</b> replaces them with the prices on this device. <b>Cancel</b> keeps editing; to take theirs instead, use
+        "Get prices now" on the Updates page after "Discard my changes".</p>`, "Upload mine", () => { pricesPush(true); });
+      return;
+    }
+    const at = new Date().toISOString();
+    if (!(await ghPut("prices.json", { ...priceData(), at, by: SYNC.device }, sha, `Prices from ${SYNC.device}`))) {
+      toast("Someone uploaded at the same moment: try again.", 4000); return;
+    }
+    SYNC.prices_at = at; SYNC.prices_by = SYNC.device; SYNC.prices_dirty = false; saveSync();
+    PRICE_EDIT = false; recost(true); toast("Prices uploaded. Other devices get them when they open EPS Calc.", 4000);
+  } catch (e) { toast(offline(e) ? "No internet: prices are saved on this device; upload again when online." : "Not uploaded: " + e.message, 6000); }
+}
+function lockBar() {
+  const by = SYNC.prices_at ? ` Last upload: ${esc(SYNC.prices_by || "")}, ${esc(nice(SYNC.prices_at))}.` : "";
+  if (!PRICE_EDIT) return `<div class="lockbar"><span>🔒 Prices are locked.${syncOn() ? by : ""}${SYNC.prices_dirty ? " <b>Changes not uploaded yet.</b>" : ""}</span>
+    <button class="btn alt sm" data-unlock>Edit prices</button>${syncOn() && SYNC.prices_dirty ? `<button class="btn sm" data-upload>Upload prices</button>` : ""}</div>`;
+  return `<div class="lockbar on"><span>🔓 Editing prices${syncOn() ? ". Upload when done so other devices get them." : "."}</span>
+    ${syncOn() ? `<button class="btn sm" data-upload>Upload prices</button>` : ""}<button class="btn alt sm" data-lock>${syncOn() ? "Lock (upload later)" : "Done"}</button></div>`;
+}
+function lockPrices(el) {
+  if (el.id === "tab-quote") { const c = el.querySelector("[data-m]"); const card = c ? c.closest(".card") : $("#addMisc").closest(".card"); card.insertAdjacentHTML("afterbegin", lockBar()); }
+  const sel = '#kg, [data-pipe], [data-rate]:not([data-job="1"]), [data-c][data-f="rate"], [data-c][data-f="name"], [data-c][data-f="uom"], [data-m]';
+  el.querySelectorAll(sel).forEach(i => { i.disabled = !PRICE_EDIT; if (PRICE_EDIT) i.addEventListener("input", () => { if (!SYNC.prices_dirty) { SYNC.prices_dirty = true; saveSync(); } }); });
+  el.querySelectorAll("#addCustom, [data-cdel], #addMisc, [data-mdel]").forEach(b => { b.disabled = !PRICE_EDIT; b.style.opacity = PRICE_EDIT ? "" : ".45"; });
+  el.querySelectorAll("[data-unlock]").forEach(b => b.onclick = () => askPin(() => { PRICE_EDIT = true; recost(true); }));
+  el.querySelectorAll("[data-lock]").forEach(b => b.onclick = () => { PRICE_EDIT = false; recost(true); });
+  el.querySelectorAll("[data-upload]").forEach(b => b.onclick = () => pricesPush(false));
+}
+function askPin(ok) {
+  sheet(`<h3 style="margin:0 0 6px">Edit prices</h3><div class="hint">Type the PIN to change the price list.</div>
+    <input id="pin" type="password" inputmode="numeric" autocomplete="off" style="width:100%;margin:8px 0" placeholder="PIN">
+    <div class="err hide" id="pinErr">Wrong PIN.</div>
+    <div class="btns"><button class="btn alt" id="pinNo">Cancel</button><button class="btn" id="pinOk">Unlock</button></div>`);
+  const go = () => { if ($("#pin").value === PRICE_PIN) { closeSheet(); ok(); } else { $("#pinErr").classList.remove("hide"); $("#pin").select(); } };
+  $("#pinOk").onclick = go; $("#pinNo").onclick = closeSheet;
+  $("#pin").onkeydown = e => { if (e.key === "Enter") go(); };
+  setTimeout(() => $("#pin").focus(), 50);
+}
+
+/* invoices: a queue of changes made on this device, sent when there is internet */
+const syncQ = () => { try { return JSON.parse(LS.getItem("eps_sync_q") || "[]"); } catch (e) { return []; } };
+function syncQueue(op) { if (!syncOn()) return; const q = syncQ(); q.push(op); LS.setItem("eps_sync_q", JSON.stringify(q)); }
+function applyRemote(data) {                       // GitHub's log and counter become this device's
+  const cfg = store.quote_cfg, old = LS.getItem("eps_inv_log") || "[]";
+  if (Array.isArray(data.log)) LS.setItem("eps_inv_log", JSON.stringify(data.log));
+  let ch = (LS.getItem("eps_inv_log") || "[]") !== old;
+  const l = data.last;
+  if (l && l.next && counterWins(l, { prefix: cfg.inv_prefix, next: cfg.inv_next, at: cfg.inv_at })) {
+    cfg.inv_prefix = l.prefix; cfg.inv_next = String(l.next); cfg.inv_width = String(l.width || 3); cfg.inv_at = l.at; persist(); ch = true;
+  }
+  return ch;
+}
+// which counter goes on: the same prefix -> the higher number (never back); another prefix -> the one set last
+function counterWins(a, b) {
+  if (!b || !b.next) return true;
+  if (a.prefix === b.prefix) return parseInt(a.next, 10) > parseInt(b.next, 10);
+  return (a.at || "") > (b.at || "");
+}
+let invBusy = null;
+function invPush() { if (!syncOn()) return Promise.resolve(false); return invBusy || (invBusy = invSync().finally(() => { invBusy = null; })); }
+const invPull = invPush;                           // the same round trip: send what is waiting, take what is there
+async function invSync() {
+  const cfg = store.quote_cfg;
+  try {
+    for (let n = 0; n < 4; n++) {
+      const q = syncQ();
+      const { data, sha } = await ghGet("invoices.json");
+      const d = data || { log: [], last: null };
+      d.log = Array.isArray(d.log) ? d.log : [];
+      for (const o of q) {
+        if (o.op === "put") { d.log = d.log.filter(e => e.no !== o.entry.no); d.log.unshift(o.entry); }
+        else if (o.op === "del") d.log = d.log.filter(e => !(e.no === o.no && e.at === o.at));
+      }
+      d.log.sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
+      const mine = { prefix: cfg.inv_prefix, next: cfg.inv_next, width: cfg.inv_width || "3", at: cfg.inv_at };
+      if (cfg.inv_at && (!d.last || counterWins(mine, d.last))) d.last = mine;
+      if (q.length || (d.last && (!data || JSON.stringify(d.last) !== JSON.stringify(data.last)))) {
+        d.at = new Date().toISOString();
+        if (!(await ghPut("invoices.json", d, sha, `Invoices from ${SYNC.device}`))) continue;      // someone wrote first: read again
+        const left = syncQ().slice(q.length); LS.setItem("eps_sync_q", JSON.stringify(left));
+      }
+      return applyRemote(d);
+    }
+    toast("Invoice numbers: GitHub was busy, will try again later.", 4000); return false;
+  } catch (e) {
+    if (syncQ().length) toast(offline(e) ? "Invoice saved on this device; it goes to GitHub when there is internet." : "Invoice not sent to GitHub: " + e.message, 5000);
+    return false;
+  }
+}
+
+/* settings card (Updates page) */
+function syncCard() {
+  return `<div class="card" id="syncCard"><h3>Online sync (GitHub)</h3>
+    <div class="hint">Shares the price list and invoice numbers between the laptop and phones through your private data repo.
+      The key is kept on this device only (not in backups). Without a key, everything stays on this device as before.</div>
+    <div class="f"><label>Data repo</label><input id="syRepo" value="${esc(SYNC.repo)}" autocomplete="off"></div>
+    <div class="f"><label>GitHub key</label><input id="syKey" type="password" autocomplete="off" placeholder="${SYNC.token ? "saved (type to replace)" : "paste the key"}"></div>
+    <div class="f"><label>This device's name</label><input id="syDev" value="${esc(SYNC.device)}"></div>
+    <div class="btns"><button class="btn" id="sySave">Save and test</button>${SYNC.token ? `<button class="btn alt" id="syNow">Get prices and numbers now</button>` : ""}</div>
+    ${SYNC.token ? `<div class="btns"><button class="btn alt sm" id="syDiscard">Discard my price changes</button><button class="btn red sm" id="syOff">Remove the key from this device</button></div>` : ""}
+    <div id="syMsg" class="hint" style="margin-top:6px">${syncOn() ? `Connected to ${esc(SYNC.repo)}.${SYNC.prices_at ? ` Prices: ${esc(SYNC.prices_by)}, ${esc(nice(SYNC.prices_at))}.` : ""}${syncQ().length ? ` ${syncQ().length} invoice change(s) waiting for internet.` : ""}` : "Not connected."}</div></div>`;
+}
+function syncCardWire(host) {
+  const again = () => updatesView(host);
+  $("#sySave").onclick = async () => {
+    SYNC.repo = $("#syRepo").value.trim() || SYNC_REPO; SYNC.device = $("#syDev").value.trim() || (DESK ? "Laptop" : "Phone");
+    if ($("#syKey").value.trim()) SYNC.token = $("#syKey").value.trim();
+    saveSync();
+    if (!SYNC.token) { $("#syMsg").textContent = "Paste the GitHub key first."; return; }
+    $("#syMsg").textContent = "Testing…";
+    try {
+      const r = await gh("");
+      if (!r.ok) throw new Error(ghErr(r.status));
+      const j = await r.json();
+      if (j.permissions && !j.permissions.push) throw new Error("the key may read but not write to " + SYNC.repo);
+      await pricesPull(false); await invPush();
+      again(); toast(`Connected to ${SYNC.repo}${j.private === false ? " (warning: this repo is public)" : ""}.`, 4000);
+    } catch (e) { $("#syMsg").textContent = "Not connected: " + (offline(e) ? "no internet." : e.message + "."); }
+  };
+  if ($("#syNow")) $("#syNow").onclick = async () => { await pricesPull(true); await invPush(); again(); };
+  if ($("#syDiscard")) $("#syDiscard").onclick = () => ask("Discard price changes", "<p>Forget the price changes on this device that were not uploaded, and take the price list from GitHub?</p>", "Discard", () => {
+    SYNC.prices_dirty = false; SYNC.prices_at = ""; PRICE_EDIT = false; saveSync(); pricesPull(true).then(again); });
+  if ($("#syOff")) $("#syOff").onclick = () => ask("Remove the key", "<p>Stop syncing on this device? Prices and invoices stay as they are on this device.</p>", "Remove", () => {
+    SYNC.token = ""; saveSync(); again(); });
+}

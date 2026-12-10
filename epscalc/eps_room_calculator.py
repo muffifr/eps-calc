@@ -25,7 +25,7 @@ MAX_BAY = 15.0                   # ft, columns along the length at most 15 ft ap
 MAX_SPAN = 35.0                  # ft, longest truss without any extra support: no columns inside the span
 EDGE_OFF = 0.5          # ft, edge purlin offset inward from the wall line: 6 in standard
 CUT_OVER_IN = 10        # in, a cut end roof sheet needs this much over the end column
-APP_VERSION = "24.0.3"  # x.y.z, the same as epscalc/__init__.py (tools/release.py changes both)
+APP_VERSION = "24.0.4"  # x.y.z, the same as epscalc/__init__.py (tools/release.py changes both)
 VERSION_TXT = re.sub(r"(\.0)+$", "", APP_VERSION)    # shown in the window title and on every PDF page: "24", "24.0.1"
 _HERE = os.path.dirname(os.path.abspath(__file__))
 # The user's files: in the laptop app folder's "data" folder (never replaced by an update); next to this file when it
@@ -1106,7 +1106,7 @@ def compute(p):
                          f"column (needs {CUT_OVER_IN} in), so it goes in the middle of {'each slope' if gable else 'the slope'}, "
                          f"resting on the purlins.")
     layout = dict(L=L, S=S, bays=bays, ys=ys, parts=parts, ov=ov, bounds=bounds, cols=cols,
-                  hi_front=hi_front, hi_wall=hi_wall, lo_wall=lo_wall, purlin_c=pc_web,
+                  hi_front=hi_front, hi_wall=hi_wall, lo_wall=lo_wall, purlin_c=pc_web, vert_u=vert_u, vert_w=vert_w,
                   sec_purlins=[((S - y) if hi_front else y, k) for y, k in pl],
                   doors=doors_l, windows=wins_l, gable=gable,
                   t=t, tube=tube, trusses=trs, purlin_lines=pl, t2t=p.get("t2t", False),
@@ -1382,6 +1382,76 @@ def slope_arrows(cv, lay, X, Y, xft=None, label=True):
                                fill=SLOPE_C, font=F_TXT)
 
 
+def wall_ch_name(lay):
+    """The wall vertical channel, marked like the purlin: C channel 3 in (0.5+2+3+2+0.5) or U channel 2 in."""
+    w = lay.get("vert_w", lay["tube"])
+    return f"Wall U channel {w:g} in" if lay.get("vert_u") else "Wall " + pc_name(w)
+
+
+def wall_channels_at_cols(cv, lay, X, Y, sc, cs):
+    """Floor plan: the wall's vertical channel on each side of a column, at true scale (profile as the purlin C:
+    lip 0.5 + flange 2 + web + flange 2 + lip 0.5; web against the column face, flanges along the panel faces)."""
+    L, S, wtp = lay["L"], lay["S"], lay["wall_types"]
+    hw = lay.get("vert_w", lay["tube"]) / 2 / 12 * sc          # half the web, px (= half the column at true scale)
+    hw = max(hw, cs)
+    fl, lip = max(PC_FLANGE / 12 * sc, 3), PC_LIP / 12 * sc
+    th = max(PC_TH / 25.4 / 12 * sc, 1.0)                     # sheet thickness, at least 1 px
+    u_ch = lay.get("vert_u")
+    eps = 1e-6
+    for bx, y in lay["cols"]:
+        cx, cy = X(bx), Y(y)
+        arms = []                                              # (along x, along y) on screen, away from the column
+        if abs(y) < eps or abs(y - S) < eps:
+            if wtp.get("front" if abs(y) < eps else "back", "panel") == "panel":
+                if bx > eps:
+                    arms.append((-1, 0))
+                if bx < L - eps:
+                    arms.append((1, 0))
+        if abs(bx) < eps or abs(bx - L) < eps:
+            if wtp.get("left" if abs(bx) < eps else "right", "panel") == "panel":
+                if y < S - eps:
+                    arms.append((0, -1))                       # screen y grows downward: up the drawing = toward the back
+                if y > eps:
+                    arms.append((0, 1))
+        for ax, ay in arms:
+            px_, py_ = -ay, ax                                 # across the wall
+            fx, fy = cx + ax * cs, cy + ay * cs                # the column face
+            P = lambda a, b: (fx + ax * a + px_ * b, fy + ay * a + py_ * b)
+            strips = [(0, th, -hw, hw), (0, fl, -hw, -hw + th), (0, fl, hw - th, hw)]       # web, two flanges
+            if not u_ch:
+                strips += [(fl - th, fl, -hw, -hw + lip), (fl - th, fl, hw - lip, hw)]      # lips, turned in
+            for a0, a1, b0, b1 in strips:
+                pts = [P(a0, b0), P(a1, b0), P(a1, b1), P(a0, b1)]
+                cv.create_polygon(*[c for p_ in pts for c in p_], fill=PAL["purlin"], outline="")
+
+
+DETAIL_H = 62                                     # px under the floor plan for the enlarged column detail
+
+
+def column_detail(cv, lay, x0, yc):
+    """Enlarged plan of one column between two wall panels, with the wall channel on each side and its marking."""
+    k = 5.0                                        # px per inch
+    tube, w, t = lay["tube"], lay.get("vert_w", lay["tube"]), lay["t"]
+    stub, fl, lip, th = 7.0, PC_FLANGE, PC_LIP, 0.3
+    u_ch = lay.get("vert_u")
+    cx = x0 + (stub + fl + tube / 2) * k
+    for sgn in (-1, 1):                            # panel stubs
+        a, b = cx + sgn * (tube / 2) * k, cx + sgn * (tube / 2 + fl + stub) * k
+        cv.create_rectangle(min(a, b), yc - t / 2 * k, max(a, b), yc + t / 2 * k, fill=PAL["wall"], outline="")
+    cv.create_rectangle(cx - tube / 2 * k, yc - tube / 2 * k, cx + tube / 2 * k, yc + tube / 2 * k, fill=COLUMN_C, outline="")
+    for sgn in (-1, 1):
+        fx = cx + sgn * tube / 2 * k
+        strips = [(0, th, -w / 2, w / 2), (0, fl, -w / 2, -w / 2 + th), (0, fl, w / 2 - th, w / 2)]
+        if not u_ch:
+            strips += [(fl - th, fl, -w / 2, -w / 2 + lip), (fl - th, fl, w / 2 - lip, w / 2)]
+        for a0, a1, b0, b1 in strips:
+            xa, xb = fx + sgn * a0 * k, fx + sgn * a1 * k
+            cv.create_rectangle(min(xa, xb), yc + b0 * k, max(xa, xb), yc + b1 * k, fill=PAL["purlin"], outline="")
+    tx = x0 + (2 * stub + 2 * fl + tube) * k + 12
+    cv.create_text(tx, yc - 7, anchor="w", text=f"Column detail (enlarged): column tube {tube:g} x {tube:g} in", font=F_TXT_B, fill=C_TXT)
+    cv.create_text(tx, yc + 7, anchor="w", text=f"{wall_ch_name(lay)} each side, panel {t:g} in", font=F_TXT, fill=PAL["purlin"])
+
+
 def draw_plan(cv, lay):
     sz = start_drawing(cv, lay)
     if not sz:
@@ -1392,7 +1462,7 @@ def draw_plan(cv, lay):
                ["Seen from above. The front wall is at the bottom.", slope_txt(lay)],
                [f"{fmt(L)} long x {fmt(S)} span, {lay['n_cols']} columns, {len(lay['doors'])} door(s), "
                 f"{len(lay['windows'])} window(s), {len(lay['parts'])} partition(s)"])
-    top, bot, side = y_h + 62, LEGEND_H + 34, 70
+    top, bot, side = y_h + 62, LEGEND_H + 34 + DETAIL_H, 70
     avail_h = H - top - bot
     sc = _cap(cv, min((W - 2 * side) / (L + 2 * ov), avail_h / (S + 2 * ov)))
     x0 = (W - L * sc) / 2
@@ -1505,6 +1575,8 @@ def draw_plan(cv, lay):
     cs = max(lay["tube"] / 12 * sc, 4) / 2         # column tube at true scale (px), at least 4 px wide
     for bx, y in lay["cols"]:
         cv.create_rectangle(X(bx) - cs, Y(y) - cs, X(bx) + cs, Y(y) + cs, fill=COLUMN_C, outline="")
+    wall_channels_at_cols(cv, lay, X, Y, sc, cs)
+    column_detail(cv, lay, 14, H - bot + 42)
 
     dims_plan(cv, lay, X, Y)
     slope_arrows(cv, lay, X, Y)
@@ -1525,8 +1597,8 @@ def draw_plan(cv, lay):
         items.append(("Open side", "#888888", "dash"))
     if lay["parts"]:
         items.append(("Partition", PAL["partition"], "box"))
-    items += [("Column", PAL["column"], "box"), ("Door", PAL["door"], "line"), ("Window", PAL["window"], "box"),
-              ("Roof overhang", PAL["overhang"], "dash")]
+    items += [("Column", PAL["column"], "box"), (wall_ch_name(lay) + " at columns", PAL["purlin"], "line"),
+              ("Door", PAL["door"], "line"), ("Window", PAL["window"], "box"), ("Roof overhang", PAL["overhang"], "dash")]
     legend(cv, items)
 
 
@@ -2288,9 +2360,37 @@ QUOTE_NOTES = ("Rs. 10000 visiting charges payable upfront and adjustable in fin
 COMPANY = dict(                                    # letterhead, fixed for now (the phone is typed in the PDF window)
     name="ALI ABBAS Engineering Services",
     address=["Plot # 7, Abid Homes, Phase II, Dhamyal,", "Adyala Link Road, Kalyal, Rawalpindi."],
-    email="huzaifaliabbas2002@gmail.com",
+    email="aliabbas.es@gmail.com",
     sign=["For ALI ABBAS Engineering Services", "Ali Abbas"])
 PREP_DEFAULT = "Ali Abbas"                         # name used wherever "prepared by" is blank
+OLD_CONTACT = dict(phone=("0336-9474852", "03369474852", "0336 9474852"), email=("huzaifaliabbas2002@gmail.com",))
+
+
+def fmt_phone(s):
+    """Pakistani numbers as 0321 1234567: 03211234567, 0321-1234567, +92 321 1234567 -> 0321 1234567. Anything else as typed."""
+    s = str(s or "").strip()
+    d = re.sub(r"[\s\-().]", "", s)
+    if d.startswith("+92"):
+        d = "0" + d[3:]
+    elif d.startswith("0092"):
+        d = "0" + d[4:]
+    elif d.startswith("92") and len(d) == 12:
+        d = "0" + d[2:]
+    if re.fullmatch(r"0\d{10}", d):
+        return f"{d[:4]} {d[4:]}"
+    return s
+
+
+def migrate_cfg(cfg):
+    """Saved settings from older versions: the old company phone / email become the new ones; phones in 0321 1234567 form."""
+    if cfg.get("phone", "").strip() in OLD_CONTACT["phone"]:
+        cfg["phone"] = QUOTE_CFG["phone"]
+    if cfg.get("email", "").strip().lower() in OLD_CONTACT["email"]:
+        cfg["email"] = QUOTE_CFG["email"]
+    for k in ("phone", "prep_mob"):
+        if cfg.get(k):
+            cfg[k] = fmt_phone(cfg[k])
+    return cfg
 
 
 def prep_name(cfg):
@@ -2300,14 +2400,14 @@ def prep_name(cfg):
 QUOTE_POINTS = [("size", "Size"), ("walls", "Walls"), ("roof", "Roof"), ("structure", "Roof structure"),
                 ("partition", "Partition"), ("doors", "Doors"), ("windows", "Windows"), ("finishing", "Finishing")]
 QUOTE_CFG = dict(                                  # saved in eps_rates.json; all typed in the PDF window
-    phone="0336-9474852", email="huzaifaliabbas2002@gmail.com", prep_name="", prep_desig="", prep_mob="",
+    phone="0339 0101852", email="aliabbas.es@gmail.com", prep_name="", prep_desig="", prep_mob="",
     notes=QUOTE_NOTES,
     validity="This quotation is valid for 15 days from the date above.",
     completion="",
     exclusions="Civil work, foundation, flooring, electrical and plumbing are not included.",
     tax="", bank="",
     area_mode="floor",                                 # area for the rate: "floor" or "projected" (quotation only)
-    inv_next="1", inv_prefix="INV-", inv_width="3", inv_notes="",      # invoice maker: next number, prefix, notes printed on it
+    inv_next="1", inv_prefix="INV-", inv_width="3", inv_at="", inv_notes="",      # invoice maker: next number, prefix, notes printed on it
     spec=dict(size="", walls="EPS 14-15 density between 0.4-0.5 mm PPGI sheets, fixed in 1.5 mm U channel",
               roof="EPS 15 density, 0.45 mm PPGI both sides", structure="", partition="",
               doors="1.5 mm bent door frame", windows="1.5 mm channel frame", finishing=""))
@@ -2829,6 +2929,7 @@ class RatesTab(ttk.Frame):
                         self.qcfg["spec"].update({a: str(b) for a, b in v.items()})
                     elif k in QUOTE_CFG and isinstance(v, str):
                         self.qcfg[k] = v
+            migrate_cfg(self.qcfg)
             self.misc_saved = [dict(name=str(c.get("name", "")), rate=str(c.get("rate", "")))
                                for c in d.get("misc", []) if isinstance(c, dict)]
         except (OSError, AttributeError, TypeError):
@@ -3514,7 +3615,7 @@ def draw_quotation(q, measure):
             for ln in COMPANY["address"]:
                 t(pg, X1, yy, ln, 8.5, al="r", rgb=grey)
                 yy += 11.5
-            t(pg, X1, yy, f"Mob: {cfg['phone']}", 8.5, True, "r", grey)
+            t(pg, X1, yy, f"Mob: {fmt_phone(cfg['phone'])}", 8.5, True, "r", grey)
             t(pg, X1, yy + 11.5, f"E-mail: {cfg.get('email', COMPANY['email'])}", 8.5, True, "r", grey)
             band = 84
         else:
@@ -3527,7 +3628,7 @@ def draw_quotation(q, measure):
         pg.page_xy = (X1, title_y - 2)
         dw = measure("Page: 00 of 00", 9, False) + 8
         t(pg, X1 - dw - 8, title_y - 2, f"Date: {q['date']}", 9, al="r")
-        foot = "  -  ".join(x for x in (COMPANY["name"], cfg["phone"], cfg.get("email", COMPANY["email"])) if x)
+        foot = "  -  ".join(x for x in (COMPANY["name"], fmt_phone(cfg["phone"]), cfg.get("email", COMPANY["email"])) if x)
         pg.line(X0, H - 46, X1, H - 46, 0.6, QC_BLUE)
         t(pg, W / 2, H - 36, foot, 7.5, al="c", rgb=(0.4, 0.4, 0.4))
         return pg, title_y + 14
@@ -3565,7 +3666,7 @@ def draw_quotation(q, measure):
     left = [("", q["to"])] + ([("Att: ", q["att"])] if q["att"] else []) + \
            ([("Project: ", q["project"])] if q["project"] else [])
     prep = [("", x) for x in (prep_name(cfg), cfg.get("prep_desig", ""))
-            if x] + ([("Mob: ", cfg["prep_mob"])] if cfg.get("prep_mob") else [])
+            if x] + ([("Mob: ", fmt_phone(cfg["prep_mob"]))] if cfg.get("prep_mob") else [])
     bh = 30 + 12.5 * max(len(left), len(prep), 1)
     pw = 175
     box(pg, X0, y, X1 - X0 - pw - 10, bh, "TO", left)
@@ -3749,7 +3850,7 @@ def draw_invoice(q, measure):
             for ln in COMPANY["address"]:
                 t(pg, X1, yy, ln, 8.5, al="r", rgb=grey)
                 yy += 11.5
-            t(pg, X1, yy, f"Mob: {cfg['phone']}", 8.5, True, "r", grey)
+            t(pg, X1, yy, f"Mob: {fmt_phone(cfg['phone'])}", 8.5, True, "r", grey)
             t(pg, X1, yy + 11.5, f"E-mail: {cfg.get('email', COMPANY['email'])}", 8.5, True, "r", grey)
             band = 84
         else:
@@ -3762,7 +3863,7 @@ def draw_invoice(q, measure):
         pg.page_xy = (X1, title_y - 2)
         dw = measure("Page: 00 of 00", 9, False) + 8
         t(pg, X1 - dw - 8, title_y - 2, f"Invoice No: {q['no']}", 9, True, al="r")
-        foot = "  -  ".join(x for x in (COMPANY["name"], cfg["phone"], cfg.get("email", COMPANY["email"])) if x)
+        foot = "  -  ".join(x for x in (COMPANY["name"], fmt_phone(cfg["phone"]), cfg.get("email", COMPANY["email"])) if x)
         pg.line(X0, H - 46, X1, H - 46, 0.6, QC_BLUE)
         t(pg, W / 2, H - 36, foot, 7.5, al="c", rgb=(0.4, 0.4, 0.4))
         return pg, title_y + 14

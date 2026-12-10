@@ -130,6 +130,7 @@ def normalise_store(js):
                 qc["spec"].update({a: str(b) for a, b in v.items()})
             elif k in E.QUOTE_CFG and isinstance(v, str):
                 qc[k] = v
+    E.migrate_cfg(qc)
     if "jobs" in d and isinstance(d["jobs"], list):         # phone backup: saved jobs ride along
         out["jobs"] = d["jobs"]
     if isinstance(d.get("inv_log"), list):                   # and the invoice log
@@ -350,6 +351,10 @@ def _measure(s_, size, bold):
     if bold not in _FONTS:
         _FONTS[bold] = E.tkfont.Font(family="Helvetica", size=-100, weight="bold" if bold else "normal")
     return _FONTS[bold].measure(s_) * size / 100
+
+
+def fmt_phone(s):
+    return E.fmt_phone(s)
 
 
 def invoice_no(cfg_js):
