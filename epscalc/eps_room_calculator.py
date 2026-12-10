@@ -26,7 +26,7 @@ MAX_BAY = 15.0                   # ft, columns along the length at most 15 ft ap
 MAX_SPAN = 35.0                  # ft, longest truss without any extra support: no columns inside the span
 EDGE_OFF = 0.5          # ft, edge purlin offset inward from the wall line: 6 in standard
 CUT_OVER_IN = 10        # in, a cut end roof sheet needs this much over the end column
-APP_VERSION = "24.0.5"  # x.y.z, the same as epscalc/__init__.py (tools/release.py changes both)
+APP_VERSION = "24.0.6"  # x.y.z, the same as epscalc/__init__.py (tools/release.py changes both)
 VERSION_TXT = re.sub(r"(\.0)+$", "", APP_VERSION)    # shown in the window title and on every PDF page: "24", "24.0.1"
 _HERE = os.path.dirname(os.path.abspath(__file__))
 # The user's files: in the laptop app folder's "data" folder (never replaced by an update); next to this file when it
@@ -1538,6 +1538,7 @@ def draw_plan(cv, lay):
         dx, dy = inward[w["wall"]]
         cv.create_text((x1 + x2) / 2 + dx, (y1 + y2) / 2 + dy, text=f"W{i}" + (" over column" if bad else ""),
                        font=F_TXT_B, fill=CLASH if bad else "#1b6aa5")
+        mark(cv, f"win:{i}", x1 - 6, y1 - 6, x2 + 6, y2 + 6)
 
     for i, d in enumerate(lay["doors"], 1):
         x1, y1, x2, y2 = seg(d["wall"], d["pos"], d["pos"] + d["w"])
@@ -1572,6 +1573,10 @@ def draw_plan(cv, lay):
             dx, dy = -dx, -dy
         cv.create_text((x1 + x2) / 2 + dx * 2.2, (y1 + y2) / 2 + dy * 2.2, text=f"D{i}" + (" over column" if bad else ""),
                        font=F_TXT_B, fill=CLASH if bad else PAL["door"])
+        r_ = (d["w"] / max(d["leaves"], 1)) * sc if d["type"] == "panel" else 6
+        sx, sy = (-dx, -dy) if d.get("opens") != "out" else (dx, dy)      # the side the leaves swing to
+        mark(cv, f"door:{i}", min(x1, x2, x1 - sx / 14 * r_) - 6, min(y1, y2, y1 - sy / 14 * r_) - 6,
+             max(x1, x2, x2 - sx / 14 * r_) + 6, max(y1, y2, y2 - sy / 14 * r_) + 6)
 
     cs = max(lay["tube"] / 12 * sc, 4) / 2         # column tube at true scale (px), at least 4 px wide
     for bx, y in lay["cols"]:

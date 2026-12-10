@@ -298,7 +298,31 @@ function openingFoc(kind, i) {            // a door or window row: its wall, zoo
   const row = S[kind][i]; if (!row) return null;
   const wall = row[kind === "doors" ? 3 : 2], long = wall === "front" || wall === "back";
   const tag = (kind === "doors" ? "door:" : "win:") + (i + 1);
-  return T(long ? 4 : 5, "wall:" + wall, tag, `${wall[0].toUpperCase() + wall.slice(1)} wall, ${kind === "doors" ? "door" : "window"} ${i + 1}`);
+  const t = T(long ? 4 : 5, "wall:" + wall, tag, `${wall[0].toUpperCase() + wall.slice(1)} wall, ${kind === "doors" ? "door" : "window"} ${i + 1}`);
+  t.plan = { tag, kind, i, name: (kind === "doors" ? "D" : "W") + (i + 1) };
+  return t;
+}
+function planFoc(t) {                      // the floor plan, whole room, with this door/window outlined and its distance from the corner
+  const row = S[t.plan.kind][t.plan.i] || [], wall = row[t.plan.kind === "doors" ? 3 : 2], pos = row[t.plan.kind === "doors" ? 4 : 3];
+  const m = pageOf(0)[2] || {}, room = m.room, w = m["wall:" + wall], h = m[t.plan.tag];
+  const p = T(0, null, t.plan.tag, `Floor plan, ${t.plan.name}`);
+  if (!room) return p;
+  p.vr = [room[0] - 14, room[1] - 14, room[2] + 14, room[3] + 14];
+  if (!w || !h) return p;
+  const v = String(pos || "").trim(), lab = (/^[0-9.]+$/.test(v) ? v + " ft" : v) + " to centre";
+  const horiz = wall === "front" || wall === "back", c = "#e67e22";
+  let x0, y0, x1, y1, tx, ty, anc = "middle";
+  if (horiz) {
+    const wc = (w[1] + w[3]) / 2, y = wall === "front" ? Math.min(wc - 26, h[1] - 12) : Math.max(wc + 26, h[3] + 12);   // inside the room, past the door swing
+    x0 = w[0]; x1 = (h[0] + h[2]) / 2; y0 = y1 = y; tx = (x0 + x1) / 2; ty = y + (wall === "front" ? -6 : 16);
+  } else {
+    const wc = (w[0] + w[2]) / 2, x = wall === "left" ? Math.max(wc + 26, h[2] + 12) : Math.min(wc - 26, h[0] - 12);
+    y0 = w[3]; y1 = (h[1] + h[3]) / 2; x0 = x1 = x; tx = x + (wall === "left" ? 8 : -8); ty = (y0 + y1) / 2 + 4; anc = wall === "left" ? "start" : "end";
+  }
+  const tick = (x, y) => horiz ? `<line x1="${x}" y1="${y - 6}" x2="${x}" y2="${y + 6}" stroke="${c}" stroke-width="2"/>` : `<line x1="${x - 6}" y1="${y}" x2="${x + 6}" y2="${y}" stroke="${c}" stroke-width="2"/>`;
+  p.extra = `<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" stroke="${c}" stroke-width="2"/>${tick(x0, y0)}${tick(x1, y1)}` +
+    `<text x="${tx}" y="${ty}" text-anchor="${anc}" font-family="Segoe UI, Arial" font-size="13" font-weight="700" fill="${c}" paint-order="stroke" stroke="#fff" stroke-width="4">${esc(lab)}</text>`;
+  return p;
 }
 function focOf(el) {
   if (el.dataset.o) return openingFoc(el.dataset.o, +el.dataset.i);
@@ -321,8 +345,8 @@ function MINI(card) { return DESK ? "" : `<div class="cmini" data-mini="${card}"
 function pageOf(i) { if (!dCache[i]) dCache[i] = JSON.parse(API.drawing(i)); return dCache[i]; }
 function focusSvg(t, aspect) {             // the drawing, zoomed to t.view (kept at the box's shape), t.hl outlined
   const [name, svg, marks] = pageOf(t.page);
-  const m = (marks || {}), v = t.view && m[t.view], h = t.hl && m[t.hl];
-  let out = svg;
+  const m = (marks || {}), v = t.vr || (t.view && m[t.view]), h = t.hl && m[t.hl];
+  let out = t.extra ? svg.replace("</svg>", t.extra + "</svg>") : svg;
   if (h) out = out.replace("</svg>", `<rect x="${h[0] - 4}" y="${h[1] - 4}" width="${h[2] - h[0] + 8}" height="${h[3] - h[1] + 8}" rx="5" fill="#f39c1222" stroke="#e67e22" stroke-width="3"/></svg>`);
   if (v) {
     let [x0, y0, x1, y1] = v;
@@ -343,8 +367,15 @@ function drawMinis(only) {                 // phone: a small drawing at the top 
     if (!SET.minis || !R || !R.ok) { el.innerHTML = ""; el.classList.add("off"); return; }
     el.classList.remove("off");
     const t = cardFoc(card); if (!t) { el.innerHTML = ""; return; }
-    const [name, svg] = focusSvg(t, (el.clientWidth || 360) / Math.max(60, (el.clientHeight || 190) - 20));
     el.dataset.page = t.page;
+    if (t.plan) {                          // doors / windows: the plan above the wall elevation
+      el.classList.add("two"); const a = (el.clientWidth || 360) / 150, p = planFoc(t);
+      el.innerHTML = `<div class="half">${focusSvg(p, a)[1]}<div class="cmt">${esc(p.label)}</div></div>` +
+        `<div class="half">${focusSvg(t, a)[1]}<div class="cmt">${esc(t.label)}</div></div>`;
+      return;
+    }
+    el.classList.remove("two");
+    const [name, svg] = focusSvg(t, (el.clientWidth || 360) / Math.max(60, (el.clientHeight || 190) - 20));
     el.innerHTML = svg + `<div class="cmt">${esc(t.label)}</div>`;
   });
 }
@@ -372,9 +403,17 @@ function drawSide() {                    // laptop Room page: the drawing and th
     $("#rmat").innerHTML = ""; return;
   }
   const pic = $("#mpic"), t = FOC && FOC.page === dPage ? FOC : null;
+  pic.classList.toggle("two", !!(t && t.plan));
+  if (t && t.plan) {                       // doors / windows: the plan above the wall elevation
+    const a = (pic.clientWidth || 420) / ((pic.clientHeight || 400) / 2 - 22), p = planFoc(t);
+    $("#mTitle").innerHTML = `${esc(t.label)}<small>Floor plan and wall elevation, ${dPage + 1} of ${NPAGES}${PIN ? " · pinned" : ""}</small>`;
+    pic.innerHTML = `<div class="half">${focusSvg(p, a)[1]}<div class="cmt">${esc(p.label)}</div></div>` +
+      `<div class="half">${focusSvg(t, a)[1]}<div class="cmt">${esc(t.label)}</div></div>`;
+  } else {
   const [name, svg, zoomed] = t ? focusSvg(t, (pic.clientWidth || 420) / (pic.clientHeight || 300)) : [...pageOf(dPage).slice(0, 2), false];
   $("#mTitle").innerHTML = `${esc(t ? t.label : name)}<small>${t && zoomed ? name + " (zoomed), " : ""}${dPage + 1} of ${NPAGES}${PIN ? " · pinned" : ""}</small>`;
   pic.innerHTML = svg;
+  }
   const warn = R.notes.filter(n => n.startsWith("WARNING"));
   $("#rmat").innerHTML = (warn.length ? `<div class="notes">${warn.map(n => `<p class="w">${esc(n)}</p>`).join("")}</div>` : "") +
     `<div class="ml">${R.rows.map(([k, it, q]) => `<div class="r ${k}"><div class="it">${esc(it)}</div><div class="q">${esc(q)}</div></div>`).join("")}</div>`;
