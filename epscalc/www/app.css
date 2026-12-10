@@ -198,7 +198,7 @@ body.desk { display: grid; grid-template-columns: 178px minmax(0, 1fr); grid-tem
 .desk #tab-pdf > .btns { max-width: 600px; }
 .desk #tab-inv > * { max-width: 1100px; }
 .desk .ihead { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; }
-.desk .invl { display: grid; grid-template-columns: 74px minmax(0, 1fr) 90px 110px 110px 130px; gap: 8px; align-items: end; padding: 6px 8px; }
+.desk .invl { display: grid; grid-template-columns: 172px minmax(0, 1fr) 90px 110px 110px 130px; gap: 8px; align-items: end; padding: 6px 8px; }
 .desk .invl .h { margin: 0 0 4px; font-size: 13px; }
 .desk .invl .row3 { display: contents; }
 .desk .invl .row3[style] { margin: 0 !important; }
@@ -250,3 +250,9 @@ body.desk { display: grid; grid-template-columns: 178px minmax(0, 1fr); grid-tem
 .logr > div:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .logr .logt { font-weight: 700; white-space: nowrap; }
 .logr .x { flex: none; }
+
+.oc .h .hb { display: flex; gap: 6px; align-items: center; }
+.mv { display: inline-flex; gap: 4px; }
+.mvb { border: 0; background: #e3eef7; color: #1b5e8a; border-radius: 8px; width: 32px; height: 32px; font-size: 13px; }
+.mvb:disabled { opacity: .35; }
+.invl select { width: 100%; }

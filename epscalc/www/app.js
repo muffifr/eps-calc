@@ -555,7 +555,7 @@ function drawPdf() {
     ${R.points.map(([k, lab, txt]) => `<div class="pt"><label class="chk"><input type="checkbox" data-pon="${k}" ${P.off[k] ? "" : "checked"}>${esc(lab)}</label>
       <textarea rows="2" data-auto="${k}">${esc(txt)}</textarea><textarea class="y" rows="2" data-spec="${k}" placeholder="spec (saved)">${esc(cfg.spec[k] || "")}</textarea></div>`).join("")}</div>
   <div class="card"><h3>Extra priced lines (this job)</h3><div class="hint">Blank sqft = lump sum.</div>
-    ${P.extra.map((x, i) => `<div class="oc"><div class="mini"><label>Description</label><input data-x="${i}" data-j="0" value="${esc(x[0])}"></div>
+    ${P.extra.map((x, i) => `<div class="oc xl"><div class="h">Line ${i + 1}<span class="hb">${moveBtns("xmv", i, P.extra.length)}<button class="x" data-xdel="${i}">✕</button></span></div><div class="mini"><label>Description</label><input data-x="${i}" data-j="0" value="${esc(x[0])}"></div>
       <div class="row2" style="margin-top:4px"><div class="mini"><label>Sqft</label><input data-x="${i}" data-j="1" inputmode="decimal" value="${esc(x[1])}"></div>
       <div class="mini"><label>Rate</label><input data-x="${i}" data-j="2" inputmode="decimal" value="${esc(x[2])}"></div></div></div>`).join("")}
     <button class="btn alt sm" id="addX">+ Add line</button></div>
@@ -582,6 +582,13 @@ function drawPdf() {
   el.querySelectorAll("[data-spec]").forEach(i => i.oninput = () => { cfg.spec[i.dataset.spec] = i.value; persistSoon(); });
   el.querySelectorAll("[data-pon]").forEach(i => i.onchange = () => { P.off[i.dataset.pon] = !i.checked; persistSoon(); });
   el.querySelectorAll("[data-x]").forEach(i => i.oninput = () => { P.extra[+i.dataset.x][+i.dataset.j] = i.value; persistSoon(); });
+  const xRedraw = () => { persistSoon(); const y = $("#tab-pdf").scrollTop; drawPdf(); $("#tab-pdf").scrollTop = y; };
+  el.querySelectorAll("[data-xmv]").forEach(b => b.onclick = () => {
+    const [i, d] = b.dataset.xmv.split(",").map(Number), j = i + d;
+    if (j < 0 || j >= P.extra.length) return;
+    [P.extra[i], P.extra[j]] = [P.extra[j], P.extra[i]]; xRedraw();
+  });
+  el.querySelectorAll("[data-xdel]").forEach(b => b.onclick = () => { P.extra.splice(+b.dataset.xdel, 1); xRedraw(); });
   $("#savePdf").onclick = () => makePdf(false);
   $("#sharePdf").onclick = () => makePdf(true);
   onQ(); est();
@@ -777,6 +784,13 @@ function logInvoice(inv, no, date) {
   log.unshift({ ...JSON.parse(JSON.stringify(inv)), no, date, saved: undefined, total: invTotal(inv), at: new Date().toISOString() });
   LS.setItem("eps_inv_log", JSON.stringify(log));
 }
+const UOMS = ["sq ft", "rft", "ft", "pcs", "nos", "kg", "ton", "m", "sq m", "set", "lot", "job", "day", "L.S"];
+function uomBox(i, v) {                 // fixed units in a list; "Other" lets you type your own (an old typed unit shows as typed)
+  v = String(v || "");
+  if (v && !UOMS.includes(v)) return `<input data-l="${i}" data-j="2" value="${esc(v)}" placeholder="type unit" data-uomtyped="${i}">`;
+  return `<select data-uom="${i}"><option value=""${v ? "" : " selected"}>–</option>${UOMS.map(u => `<option${u === v ? " selected" : ""}>${esc(u)}</option>`).join("")}<option value="__other">Other (type)…</option></select>`;
+}
+const moveBtns = (attr, i, n) => `<span class="mv"><button class="mvb" data-${attr}="${i},-1" title="Move up" ${i ? "" : "disabled"}>▲</button><button class="mvb" data-${attr}="${i},1" title="Move down" ${i < n - 1 ? "" : "disabled"}>▼</button></span>`;
 function invoiceSheet() {
   const cfg = store.quote_cfg;
   if (!INV) {
@@ -790,10 +804,10 @@ function invoiceSheet() {
   (host ? h => { host.innerHTML = h; } : sheet)(`<h3 style="margin:0 0 4px">Invoice</h3><div class="hint">Made by hand: any lines, not tied to the room. The number counts up by itself; you can change it.</div>
     <div class="card ihead">${f("no", "Invoice No")}${f("date", "Date", today)}${f("to", "Bill to", "", "text", true)}${f("att", "Att", "", "text", true)}${f("project", "Project", "", "text", true)}${f("ref", "Ref / PO (optional)", "", "text", true)}</div>
     <div class="card"><h3>Lines</h3><div class="hint">Blank qty = 1. Blank rate = text only.</div>
-    ${INV.lines.map((x, i) => `<div class="oc invl"><div class="h">Line ${i + 1}<button class="x" data-ldel="${i}">✕</button></div>
+    ${INV.lines.map((x, i) => `<div class="oc invl"><div class="h">Line ${i + 1}<span class="hb">${moveBtns("lmv", i, INV.lines.length)}<button class="x" data-ldel="${i}">✕</button></span></div>
       <div class="mini"><label>Description</label><input data-l="${i}" data-j="0" value="${esc(x[0])}"></div>
       <div class="row3" style="margin-top:4px"><div class="mini"><label>Qty</label><input data-l="${i}" data-j="1" inputmode="decimal" value="${esc(x[1])}"></div>
-      <div class="mini"><label>UOM</label><input data-l="${i}" data-j="2" value="${esc(x[2])}" placeholder="e.g. nos"></div>
+      <div class="mini"><label>UOM</label>${uomBox(i, x[2])}</div>
       <div class="mini"><label>Rate</label><input data-l="${i}" data-j="3" inputmode="decimal" value="${esc(x[3])}"></div></div>
       <div class="hint" style="text-align:right;margin:4px 0 0" id="la${i}"></div></div>`).join("")}
     <div class="btns" style="margin-top:6px"><button class="btn alt sm" id="addL" style="flex:none">+ Add line</button>
@@ -804,11 +818,11 @@ function invoiceSheet() {
     <div class="ifoot"><div class="card" id="invPrep"><h3>Prepared by (saved, also on the quotation)</h3><div class="hint">Shown under the signature. Blank name = Ali Abbas.</div>
       ${[["prep_name", "Name", "Ali Abbas"], ["prep_desig", "Designation", ""], ["prep_mob", "Mobile", ""]].map(([k, lab, ph]) =>
         `<div class="f"><label>${lab}</label><input data-cfg="${k}" value="${esc(cfg[k] || "")}" placeholder="${ph}" ${k === "prep_mob" ? 'inputmode="tel"' : ""}></div>`).join("")}</div>
-    <div class="card"><h3>Invoice log</h3><div class="hint">Every saved invoice is kept here. Open one to view, print or change it; delete the ones you do not need.</div><div id="invLog"></div></div></div>
-    ${INV.saved ? `<div class="hint blue" id="invSaved">Saved as ${esc(INV.saved)}. You can still change it and save again (same number), or start a new invoice.</div>` : ""}
-    <div class="btns">${DESK ? `<button class="btn red" id="invClose">Start a new invoice</button><button class="btn" id="invSave">Save PDF…</button><button class="btn alt" id="invShare">Open (view / print)</button>`
+    <div class="card"><h3>Invoice log</h3><div class="hint">Every invoice you save, print or share is kept here. Open one to view, print or change it; delete the ones you do not need.</div><div id="invLog"></div></div></div>
+    ${INV.saved ? `<div class="hint blue" id="invSaved">Saved as ${esc(INV.saved)} (in the log). You can still change it and save again (same number), or start a new invoice.</div>` : ""}
+    <div class="btns">${DESK ? `<button class="btn red" id="invClose">Start a new invoice</button><button class="btn alt" id="invKeep">Save</button><button class="btn" id="invSave">Save PDF…</button><button class="btn alt" id="invShare">Open (view / print)</button>`
       : `<button class="btn alt" id="invClose">Close</button><button class="btn" id="invSave">Save PDF</button><button class="btn alt" id="invShare">Share</button>`}</div>
-    ${DESK ? "" : `<div class="btns"><button class="btn red sm" id="invNew">Start a new invoice</button></div>`}`);
+    ${DESK ? "" : `<div class="btns"><button class="btn alt sm" id="invKeep">Save (no PDF)</button><button class="btn red sm" id="invNew">Start a new invoice</button></div>`}`);
   const sum = () => {
     let tot = 0;
     INV.lines.forEach((x, i) => {
@@ -855,6 +869,21 @@ function invoiceSheet() {
   const box = () => host || $("#sheet .panel");
   const redraw = () => { const y = box().scrollTop; invoiceSheet(); box().scrollTop = y; };
   document.querySelectorAll("[data-ldel]").forEach(b => b.onclick = () => { INV.lines.splice(+b.dataset.ldel, 1); keep(); redraw(); });
+  document.querySelectorAll("[data-lmv]").forEach(b => b.onclick = () => {
+    const [i, d] = b.dataset.lmv.split(",").map(Number), j = i + d;
+    if (j < 0 || j >= INV.lines.length) return;
+    [INV.lines[i], INV.lines[j]] = [INV.lines[j], INV.lines[i]]; keep(); redraw();
+    const nb = document.querySelector(`[data-lmv="${j},${d}"]`) || document.querySelector(`[data-lmv="${j},${-d}"]`); if (nb) nb.focus();
+  });
+  document.querySelectorAll("[data-uom]").forEach(sl => sl.onchange = () => {
+    const i = +sl.dataset.uom;
+    if (sl.value === "__other") {
+      const inp = document.createElement("input"); inp.dataset.l = i; inp.dataset.j = 2; inp.placeholder = "type unit"; inp.dataset.uomtyped = i;
+      sl.replaceWith(inp); INV.lines[i][2] = ""; keep(); inp.oninput = () => { INV.lines[i][2] = inp.value; keep(); }; inp.onblur = typedBlur(inp); inp.focus();
+    } else { INV.lines[i][2] = sl.value; keep(); }
+  });
+  const typedBlur = inp => () => { if (!inp.value.trim() || UOMS.includes(inp.value.trim())) { INV.lines[+inp.dataset.l][2] = inp.value.trim(); keep(); redraw(); } };
+  document.querySelectorAll("[data-uomtyped]").forEach(inp => inp.onblur = typedBlur(inp));
   $("#addL").onclick = () => { INV.lines.push(["", "", "", ""]); keep(); redraw(); };
   $("#fromJob").onclick = () => {
     if (!jobs.length) { toast("No saved jobs yet: save a job from the Jobs menu first.", 4000); return; }
@@ -881,32 +910,37 @@ function invoiceSheet() {
   const newInv = () => {
     const fresh = () => { INV = null; LS.removeItem("eps_inv"); invoiceSheet(); };
     if (INV.saved) return fresh();
-    ask("New invoice", "<p>Clear this invoice and start a new one? It has not been saved as a PDF.</p>", "Clear", fresh);
+    ask("New invoice", "<p>Clear this invoice and start a new one? It has not been saved, printed or shared, so the new one gets the same number.</p>", "Clear", fresh);
   };
   $("#invClose").onclick = DESK ? newInv : closeSheet;
   if (!DESK) $("#invNew").onclick = newInv;
-  // Save PDF (and Share on the phone) uses the number; the laptop's "Open (view / print)" only shows the PDF.
-  // Either way the invoice stays on the screen until "Start a new invoice".
-  const go = (share, final) => {
+  // Save, Save PDF, view / print and Share all put the invoice in the log and use its number up; the next invoice
+  // continues from it in the same format (AAES-005 -> AAES-006). The invoice stays on the screen until "Start a new invoice".
+  const make = () => {
+    try { return JSON.parse(API.invoice(JSON.stringify({ ...INV, notes: cfg.inv_notes || "", bank: cfg.bank || "", cfg }))); }
+    catch (e) { toast(String(e).trim().split("\n").pop().replace(/^ValueError: /, ""), 4000); return null; }
+  };
+  const commit = (r, msg) => {
+    const nOld = parseInt(cfg.inv_next, 10);   // the counter only moves forward (saving an old number again leaves it)
+    if (r.prefix !== undefined && (r.prefix !== cfg.inv_prefix || !(nOld >= parseInt(r.next, 10)))) {
+      cfg.inv_prefix = r.prefix; cfg.inv_next = r.next; cfg.inv_width = r.width;
+    }
+    persist();
+    INV.no = r.no; INV.saved = r.no; keep();
+    const t_ = new Date();
+    logInvoice(INV, r.no, String(INV.date || "").trim() || `${t_.getDate()}-${t_.toLocaleString("en-US", { month: "short" })}-${String(t_.getFullYear()).slice(2)}`);
+    if (DESK) { const y = box().scrollTop; invoiceSheet(); box().scrollTop = y; if (msg) toast(msg, 4000); }
+    else { closeSheet(); toast(msg || `Saved invoice ${r.no}. It stays open until you start a new one.`, 4000); }
+  };
+  const go = share => {
     sendFile(`Invoice ${String(INV.no || "").trim() || API.invoice_no(JSON.stringify(cfg))}`.replace(/[\\/:*?"<>|]/g, "-") + ".pdf", "application/pdf", () => {
-      let r;
-      try { r = JSON.parse(API.invoice(JSON.stringify({ ...INV, notes: cfg.inv_notes || "", bank: cfg.bank || "", cfg }))); }
-      catch (e) { toast(String(e).trim().split("\n").pop().replace(/^ValueError: /, ""), 4000); return null; }
-      if (!final) return r.pdf;
-      const nOld = parseInt(cfg.inv_next, 10);   // the counter only moves forward (saving an old number again leaves it)
-      if (r.prefix !== undefined && (r.prefix !== cfg.inv_prefix || !(nOld >= parseInt(r.next, 10)))) {
-        cfg.inv_prefix = r.prefix; cfg.inv_next = r.next;
-      }
-      persist();
-      INV.saved = r.no; keep();
-      const t_ = new Date();
-      logInvoice(INV, r.no, String(INV.date || "").trim() || `${t_.getDate()}-${t_.toLocaleString("en-US", { month: "short" })}-${String(t_.getFullYear()).slice(2)}`);
-      if (DESK) invoiceSheet(); else { closeSheet(); toast(`Saved invoice ${r.no}. It stays open until you start a new one.`, 4000); }
-      return r.pdf;
+      const r = make(); if (!r) return null;
+      commit(r); return r.pdf;
     }, share);
   };
-  $("#invSave").onclick = () => go(false, true);
-  $("#invShare").onclick = () => go(true, !DESK);
+  $("#invSave").onclick = () => go(false);
+  $("#invShare").onclick = () => go(true);
+  $("#invKeep").onclick = () => { const r = make(); if (r) commit(r, `Saved invoice ${r.no} in the log (no PDF made).`); };
   sum();
 }
 

@@ -25,7 +25,7 @@ MAX_BAY = 15.0                   # ft, columns along the length at most 15 ft ap
 MAX_SPAN = 35.0                  # ft, longest truss without any extra support: no columns inside the span
 EDGE_OFF = 0.5          # ft, edge purlin offset inward from the wall line: 6 in standard
 CUT_OVER_IN = 10        # in, a cut end roof sheet needs this much over the end column
-APP_VERSION = "24.0.2"  # x.y.z, the same as epscalc/__init__.py (tools/release.py changes both)
+APP_VERSION = "24.0.3"  # x.y.z, the same as epscalc/__init__.py (tools/release.py changes both)
 VERSION_TXT = re.sub(r"(\.0)+$", "", APP_VERSION)    # shown in the window title and on every PDF page: "24", "24.0.1"
 _HERE = os.path.dirname(os.path.abspath(__file__))
 # The user's files: in the laptop app folder's "data" folder (never replaced by an update); next to this file when it
@@ -2307,7 +2307,7 @@ QUOTE_CFG = dict(                                  # saved in eps_rates.json; al
     exclusions="Civil work, foundation, flooring, electrical and plumbing are not included.",
     tax="", bank="",
     area_mode="floor",                                 # area for the rate: "floor" or "projected" (quotation only)
-    inv_next="1", inv_prefix="INV-", inv_notes="",      # invoice maker: next number, prefix, notes printed on it
+    inv_next="1", inv_prefix="INV-", inv_width="3", inv_notes="",      # invoice maker: next number, prefix, notes printed on it
     spec=dict(size="", walls="EPS 14-15 density between 0.4-0.5 mm PPGI sheets, fixed in 1.5 mm U channel",
               roof="EPS 15 density, 0.45 mm PPGI both sides", structure="", partition="",
               doors="1.5 mm bent door frame", windows="1.5 mm channel frame", finishing=""))
@@ -3699,10 +3699,14 @@ def amount_words(n):
     return " ".join(parts)
 
 
-def next_invoice_no(prefix, nxt):
-    """'INV-' and '7' -> 'INV-007'."""
+def next_invoice_no(prefix, nxt, width=3):
+    """'INV-' and '7' -> 'INV-007'. width = digits of the last number used (AAES/24/9 -> AAES/24/10)."""
     try:
-        return f"{prefix}{int(nxt):03d}"
+        w = int(width) if str(width).strip() else 3
+    except (TypeError, ValueError):
+        w = 3
+    try:
+        return f"{prefix}{int(nxt):0{max(1, min(w, 9))}d}"
     except (TypeError, ValueError):
         return f"{prefix}{nxt}"
 
@@ -3884,7 +3888,7 @@ class InvoiceDialog(tk.Toplevel):
         cfg = app.rates.qcfg
         SV = tk.StringVar
         today = datetime.date.today()
-        self.f = {k: SV(value=v) for k, v in (("no", next_invoice_no(cfg.get("inv_prefix", "INV-"), cfg.get("inv_next", "1"))),
+        self.f = {k: SV(value=v) for k, v in (("no", next_invoice_no(cfg.get("inv_prefix", "INV-"), cfg.get("inv_next", "1"), cfg.get("inv_width", "3"))),
                                                ("date", f"{today.day}-{today:%b-%y}"), ("to", ""), ("att", ""),
                                                ("project", ""), ("ref", ""), ("paid", ""))}
         self.bank = SV(value=cfg.get("bank", ""))
@@ -4011,7 +4015,7 @@ class InvoiceDialog(tk.Toplevel):
         cfg["inv_notes"], cfg["bank"] = notes_txt, self.bank.get().strip()
         m = re.match(r"^(.*?)(\d+)$", g["no"])                  # the next invoice gets the next number
         if m:
-            cfg["inv_prefix"], cfg["inv_next"] = m.group(1), str(int(m.group(2)) + 1)
+            cfg["inv_prefix"], cfg["inv_next"], cfg["inv_width"] = m.group(1), str(int(m.group(2)) + 1), str(len(m.group(2)))
         self.app.rates.save()
         messagebox.showinfo("Saved", f"Saved to {path}", parent=self)
         self.destroy()

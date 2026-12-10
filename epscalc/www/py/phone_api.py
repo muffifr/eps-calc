@@ -354,7 +354,7 @@ def _measure(s_, size, bold):
 
 def invoice_no(cfg_js):
     cfg = json.loads(cfg_js)
-    return E.next_invoice_no(cfg.get("inv_prefix", "INV-"), cfg.get("inv_next", "1"))
+    return E.next_invoice_no(cfg.get("inv_prefix", "INV-"), cfg.get("inv_next", "1"), cfg.get("inv_width", "3"))
 
 
 def invoice(js):
@@ -389,7 +389,7 @@ def invoice(js):
     path = os.path.join(tempfile.gettempdir(), "eps_invoice.pdf")
     E.invoice_pdf(path, q, _measure)
     m = re.match(r"^(.*?)(\d+)$", no)
-    nxt = dict(prefix=m.group(1), next=str(int(m.group(2)) + 1)) if m else {}
+    nxt = dict(prefix=m.group(1), next=str(int(m.group(2)) + 1), width=str(len(m.group(2)))) if m else {}
     with open(path, "rb") as f:
         return json.dumps(dict(pdf=base64.b64encode(f.read()).decode("ascii"), no=no, **nxt))
 
