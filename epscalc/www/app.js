@@ -13,7 +13,7 @@ const DESK = new URLSearchParams(location.search).has("desk");   // the laptop: 
 if (DESK) document.body.classList.add("desk");
 /* where things are kept: the phone's own storage, or files next to EPS Calc.pyw on the laptop */
 const LS = DESK ? {
-  m: {}, n: 0,
+  m: {}, n: Date.now() * 1000,   // save numbers keep rising across reloads (the program ignores older ones)
   getItem(k) { return k in this.m ? this.m[k] : null; },
   setItem(k, v) { v = String(v); if (this.m[k] === v) return; this.m[k] = v; this.send(k, v); },
   removeItem(k) { if (!(k in this.m)) return; delete this.m[k]; this.send(k, ""); },
@@ -533,7 +533,7 @@ function drawPdf() {
   const el = $("#tab-pdf"), P = S.pdf, cfg = store.quote_cfg;
   if (!R.ok) { el.innerHTML = `<div class="err">Enter the room details first.</div>`; return; }
   const jf = (k, lab, ph = "") => `<div class="f wide"><label>${lab}</label><input data-p="${k}" value="${esc(P[k])}" placeholder="${esc(ph)}"></div>`;
-  const cf = (k, lab, mode = "text") => `<div class="f wide"><label>${lab}</label><input class="y" data-cfg="${k}" inputmode="${mode}" value="${esc(cfg[k])}"></div>`;
+  const cf = (k, lab, mode = "text") => `<div class="f wide"><label>${lab}</label><input class="y" data-cfg="${k}" inputmode="${mode}" value="${esc(cfg[k])}"${k === "prep_name" ? ' placeholder="Ali Abbas"' : ""}></div>`;
   const ct = (k, lab) => `<div class="mini" style="margin:6px 0"><label>${lab}</label><textarea class="y" rows="2" data-cfg="${k}">${esc(cfg[k])}</textarea></div>`;
   const t = new Date(), today = `${t.getDate()}-${t.toLocaleString("en-US", { month: "short" })}-${String(t.getFullYear()).slice(2)}`;
   el.innerHTML = `<div class="card"><h3>What goes into the PDF</h3>
@@ -665,11 +665,17 @@ function restoreFrom(text) {
   let d;
   try { d = JSON.parse(API.normalise_store(text)); } catch (e) { toast("That file is not a rates or backup file."); return; }
   const nj = d.jobs || []; delete d.jobs;
+  const nl = d.inv_log || []; delete d.inv_log;
   ask("Restore", `<p>Replace the rates, misc items, added items and quotation settings with the ones in this file?</p>
-    ${nj.length ? `<p>${nj.length} saved job(s) in the file will be added to your list.</p>` : ""}`, "Restore", () => {
+    ${nj.length ? `<p>${nj.length} saved job(s) in the file will be added to your list.</p>` : ""}
+    ${nl.length ? `<p>${nl.length} invoice(s) in the file will be added to the invoice log.</p>` : ""}`, "Restore", () => {
     store = d;
     const have = new Set(jobs.map(j => j.name + j.saved));
     for (const j of nj) if (!have.has(j.name + j.saved)) jobs.push(j);
+    if (nl.length) {
+      const log = invLog(), seen = new Set(log.map(e => e.no + e.at));
+      LS.setItem("eps_inv_log", JSON.stringify(log.concat(nl.filter(e => !seen.has(e.no + e.at)))));
+    }
     persist(); recost(true); drawPdf(); toast("Restored");
   });
 }
@@ -721,7 +727,7 @@ function menu() {
     const j = jobs[+b.dataset.jdel];
     ask("Delete job", `<p>Delete <b>${esc(j.name)}</b>?</p>`, "Delete", () => { jobs.splice(jobs.indexOf(j), 1); persist(); setTimeout(menu, 50); return true; });
   });
-  const backup = () => utf8b64(JSON.stringify({ ...store, jobs }, null, 1));
+  const backup = () => utf8b64(JSON.stringify({ ...store, jobs, inv_log: invLog() }, null, 1));
   const bname = () => { const t = new Date(); return `EPS Calc backup ${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}.json`; };
   $("#bkSave").onclick = () => sendFile(bname(), "application/json", backup(), false);
   $("#bkShare").onclick = () => sendFile(bname(), "application/json", backup(), true);
@@ -756,6 +762,21 @@ function jobLines(j) {                  // invoice lines from a saved job: its r
   if (!lines.length) { toast(`${j.name}: no priced lines to add.`, 4000); return null; }
   return { lines, to: P.to, att: P.att, project: P.project };
 }
+// ---- invoice log: every saved invoice is kept (laptop: data/eps_invoice_log.json); delete what is not needed
+function invLog() { try { return JSON.parse(LS.getItem("eps_inv_log") || "[]"); } catch (e) { return []; } }
+function invTotal(inv) {
+  let tot = 0;
+  for (const x of inv.lines || []) {
+    const q = String(x[1] || "").trim() ? parseFloat(String(x[1]).replace(/,/g, "")) : 1, r = parseFloat(String(x[3]).replace(/,/g, ""));
+    if (isFinite(q) && isFinite(r)) tot += q * r;
+  }
+  return tot;
+}
+function logInvoice(inv, no, date) {
+  const log = invLog().filter(e => e.no !== no);
+  log.unshift({ ...JSON.parse(JSON.stringify(inv)), no, date, saved: undefined, total: invTotal(inv), at: new Date().toISOString() });
+  LS.setItem("eps_inv_log", JSON.stringify(log));
+}
 function invoiceSheet() {
   const cfg = store.quote_cfg;
   if (!INV) {
@@ -780,8 +801,14 @@ function invoiceSheet() {
     <div class="ifoot"><div class="card">${f("paid", "Advance / paid (optional)", "", "decimal")}<div class="q big"><span>Total</span><span id="invTot"></span></div><div class="q b" id="invBal"></div></div>
     <div class="card"><h3>Notes (saved)</h3><textarea class="y" rows="3" id="invNotes" placeholder="one per line">${esc(cfg.inv_notes || "")}</textarea>
       <div class="mini" style="margin-top:6px"><label>Bank details (shared with the quotation)</label><textarea class="y" rows="2" id="invBank">${esc(cfg.bank || "")}</textarea></div></div></div>
+    <div class="ifoot"><div class="card" id="invPrep"><h3>Prepared by (saved, also on the quotation)</h3><div class="hint">Shown under the signature. Blank name = Ali Abbas.</div>
+      ${[["prep_name", "Name", "Ali Abbas"], ["prep_desig", "Designation", ""], ["prep_mob", "Mobile", ""]].map(([k, lab, ph]) =>
+        `<div class="f"><label>${lab}</label><input data-cfg="${k}" value="${esc(cfg[k] || "")}" placeholder="${ph}" ${k === "prep_mob" ? 'inputmode="tel"' : ""}></div>`).join("")}</div>
+    <div class="card"><h3>Invoice log</h3><div class="hint">Every saved invoice is kept here. Open one to view, print or change it; delete the ones you do not need.</div><div id="invLog"></div></div></div>
+    ${INV.saved ? `<div class="hint blue" id="invSaved">Saved as ${esc(INV.saved)}. You can still change it and save again (same number), or start a new invoice.</div>` : ""}
     <div class="btns">${DESK ? `<button class="btn red" id="invClose">Start a new invoice</button><button class="btn" id="invSave">Save PDF…</button><button class="btn alt" id="invShare">Open (view / print)</button>`
-      : `<button class="btn alt" id="invClose">Close</button><button class="btn" id="invSave">Save PDF</button><button class="btn alt" id="invShare">Share</button>`}</div>`);
+      : `<button class="btn alt" id="invClose">Close</button><button class="btn" id="invSave">Save PDF</button><button class="btn alt" id="invShare">Share</button>`}</div>
+    ${DESK ? "" : `<div class="btns"><button class="btn red sm" id="invNew">Start a new invoice</button></div>`}`);
   const sum = () => {
     let tot = 0;
     INV.lines.forEach((x, i) => {
@@ -794,6 +821,35 @@ function invoiceSheet() {
     $("#invBal").innerHTML = paid ? `<span>Balance due</span><span>${Math.round(tot - paid).toLocaleString("en-US")}</span>` : "";
   };
   const keep = () => LS.setItem("eps_inv", JSON.stringify(INV));
+  document.querySelectorAll("#invPrep [data-cfg]").forEach(i => {
+    i.oninput = () => { cfg[i.dataset.cfg] = i.value.trim() ? i.value : ""; persistSoon(); };
+    i.onchange = () => { if (DESK) drawPdf(); };          // the PDF tab shows the same details
+  });
+  const showLog = () => {
+    const log = invLog(), el = $("#invLog");
+    el.innerHTML = log.length ? log.map((e, i) => `<div class="logr"><div><b>${esc(e.no)}</b> · ${esc(e.date || "")}<br><span class="hint">${esc(e.to || "")}${e.project ? " · " + esc(e.project) : ""}</span></div>
+      <div class="logt">${Math.round(e.total || 0).toLocaleString("en-US")}</div>
+      <button class="btn alt sm" data-logopen="${i}">Open</button><button class="x" data-logdel="${i}" title="Delete from the log">✕</button></div>`).join("")
+      : `<div class="hint">No saved invoices yet.</div>`;
+    el.querySelectorAll("[data-logopen]").forEach(b => b.onclick = () => {
+      const e = invLog()[+b.dataset.logopen]; if (!e) return;
+      const open = () => {
+        INV = { to: e.to || "", att: e.att || "", project: e.project || "", ref: e.ref || "", date: e.date || "", paid: e.paid || "",
+                lines: JSON.parse(JSON.stringify(e.lines || [])), no: e.no, saved: e.no };
+        keep(); if (!DESK) closeSheet(); invoiceSheet(); toast(`Opened invoice ${e.no} from the log`);
+      };
+      if (!INV.saved && INV.lines.some(x => x.some(v => String(v).trim())) )
+        ask("Open from the log", "<p>The invoice on the screen has not been saved. Replace it with " + esc(e.no) + "?</p>", "Open", open);
+      else open();
+    });
+    el.querySelectorAll("[data-logdel]").forEach(b => b.onclick = () => {
+      const e = invLog()[+b.dataset.logdel]; if (!e) return;
+      ask("Delete from the log", `<p>Delete invoice ${esc(e.no)} (${esc(e.to || "")}) from the log? The PDF you saved is not touched.</p>`, "Delete", () => {
+        LS.setItem("eps_inv_log", JSON.stringify(invLog().filter(x => x.no !== e.no || x.at !== e.at))); showLog();
+      });
+    });
+  };
+  showLog();
   document.querySelectorAll("[data-inv]").forEach(i => i.oninput = () => { INV[i.dataset.inv] = i.value; sum(); keep(); });
   document.querySelectorAll("[data-l]").forEach(i => i.oninput = () => { INV.lines[+i.dataset.l][+i.dataset.j] = i.value; sum(); keep(); });
   const box = () => host || $("#sheet .panel");
@@ -822,23 +878,35 @@ function invoiceSheet() {
   };
   $("#invNotes").oninput = e => { cfg.inv_notes = e.target.value; persistSoon(); };
   $("#invBank").oninput = e => { cfg.bank = e.target.value; persistSoon(); };
-  $("#invClose").onclick = DESK ? () => ask("New invoice", "<p>Clear this invoice and start a new one? It has not been saved as a PDF.</p>", "Clear", () => {
-    INV = null; LS.removeItem("eps_inv"); invoiceSheet();
-  }) : closeSheet;
-  const go = share => {
+  const newInv = () => {
+    const fresh = () => { INV = null; LS.removeItem("eps_inv"); invoiceSheet(); };
+    if (INV.saved) return fresh();
+    ask("New invoice", "<p>Clear this invoice and start a new one? It has not been saved as a PDF.</p>", "Clear", fresh);
+  };
+  $("#invClose").onclick = DESK ? newInv : closeSheet;
+  if (!DESK) $("#invNew").onclick = newInv;
+  // Save PDF (and Share on the phone) uses the number; the laptop's "Open (view / print)" only shows the PDF.
+  // Either way the invoice stays on the screen until "Start a new invoice".
+  const go = (share, final) => {
     sendFile(`Invoice ${String(INV.no || "").trim() || API.invoice_no(JSON.stringify(cfg))}`.replace(/[\\/:*?"<>|]/g, "-") + ".pdf", "application/pdf", () => {
       let r;
       try { r = JSON.parse(API.invoice(JSON.stringify({ ...INV, notes: cfg.inv_notes || "", bank: cfg.bank || "", cfg }))); }
       catch (e) { toast(String(e).trim().split("\n").pop().replace(/^ValueError: /, ""), 4000); return null; }
-      if (r.prefix !== undefined) { cfg.inv_prefix = r.prefix; cfg.inv_next = r.next; }
+      if (!final) return r.pdf;
+      const nOld = parseInt(cfg.inv_next, 10);   // the counter only moves forward (saving an old number again leaves it)
+      if (r.prefix !== undefined && (r.prefix !== cfg.inv_prefix || !(nOld >= parseInt(r.next, 10)))) {
+        cfg.inv_prefix = r.prefix; cfg.inv_next = r.next;
+      }
       persist();
-      INV = null; LS.removeItem("eps_inv");
-      if (DESK) invoiceSheet(); else closeSheet();
+      INV.saved = r.no; keep();
+      const t_ = new Date();
+      logInvoice(INV, r.no, String(INV.date || "").trim() || `${t_.getDate()}-${t_.toLocaleString("en-US", { month: "short" })}-${String(t_.getFullYear()).slice(2)}`);
+      if (DESK) invoiceSheet(); else { closeSheet(); toast(`Saved invoice ${r.no}. It stays open until you start a new one.`, 4000); }
       return r.pdf;
     }, share);
   };
-  $("#invSave").onclick = () => go(false);
-  $("#invShare").onclick = () => go(true);
+  $("#invSave").onclick = () => go(false, true);
+  $("#invShare").onclick = () => go(true, !DESK);
   sum();
 }
 

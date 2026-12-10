@@ -35,7 +35,8 @@ DATA_DIR = os.path.join(ROOT, "data")
 LOG = os.path.join(DATA_DIR, "eps_calc_log.txt")
 PORT_FILE = os.path.join(DATA_DIR, "eps_calc_port.txt")
 DATA = {"eps_store": "eps_rates.json", "eps_jobs": "eps_jobs.json", "eps_current": "eps_current.json",
-        "eps_inv": "eps_invoice_draft.json", "eps_settings": "eps_settings.json"}
+        "eps_inv": "eps_invoice_draft.json", "eps_settings": "eps_settings.json",
+        "eps_inv_log": "eps_invoice_log.json"}
 OLD_FILES = ["eps_rates.json", "eps_jobs.json", "eps_current.json", "eps_invoice_draft.json", "eps_calc_log.txt"]
 CALLS = {"defaults", "calc", "normalise_store", "cost", "make_pdf", "drawing", "invoice_no", "invoice", "nudge"}
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",

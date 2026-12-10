@@ -132,6 +132,8 @@ def normalise_store(js):
                 qc[k] = v
     if "jobs" in d and isinstance(d["jobs"], list):         # phone backup: saved jobs ride along
         out["jobs"] = d["jobs"]
+    if isinstance(d.get("inv_log"), list):                   # and the invoice log
+        out["inv_log"] = d["inv_log"]
     return json.dumps(out)
 
 

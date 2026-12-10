@@ -2290,6 +2290,13 @@ COMPANY = dict(                                    # letterhead, fixed for now (
     address=["Plot # 7, Abid Homes, Phase II, Dhamyal,", "Adyala Link Road, Kalyal, Rawalpindi."],
     email="huzaifaliabbas2002@gmail.com",
     sign=["For ALI ABBAS Engineering Services", "Ali Abbas"])
+PREP_DEFAULT = "Ali Abbas"                         # name used wherever "prepared by" is blank
+
+
+def prep_name(cfg):
+    return (cfg.get("prep_name") or "").strip() or PREP_DEFAULT
+
+
 QUOTE_POINTS = [("size", "Size"), ("walls", "Walls"), ("roof", "Roof"), ("structure", "Roof structure"),
                 ("partition", "Partition"), ("doors", "Doors"), ("windows", "Windows"), ("finishing", "Finishing")]
 QUOTE_CFG = dict(                                  # saved in eps_rates.json; all typed in the PDF window
@@ -3557,7 +3564,7 @@ def draw_quotation(q, measure):
     pg, y = new_page(True)
     left = [("", q["to"])] + ([("Att: ", q["att"])] if q["att"] else []) + \
            ([("Project: ", q["project"])] if q["project"] else [])
-    prep = [("", x) for x in (cfg.get("prep_name", ""), cfg.get("prep_desig", ""))
+    prep = [("", x) for x in (prep_name(cfg), cfg.get("prep_desig", ""))
             if x] + ([("Mob: ", cfg["prep_mob"])] if cfg.get("prep_mob") else [])
     bh = 30 + 12.5 * max(len(left), len(prep), 1)
     pw = 175
@@ -3655,7 +3662,9 @@ def draw_quotation(q, measure):
     t(pg, X0, y, "Best Regards", 9, True)
     t(pg, X0, y + 13, COMPANY["sign"][0], 9)
     pg.line(X0, y + 46, X0 + 130, y + 46, 0.6, (0.3, 0.3, 0.3))
-    t(pg, X0, y + 58, COMPANY["sign"][1], 9)
+    t(pg, X0, y + 58, prep_name(cfg), 9, True)
+    if cfg.get("prep_desig"):
+        t(pg, X0, y + 70, cfg["prep_desig"], 9)
     return pages
 
 
@@ -3846,11 +3855,10 @@ def draw_invoice(q, measure):
         y += th
     y += 30
     t(pg, X0, y, "For " + COMPANY["name"], 9, True)
-    prep = ", ".join(x for x in (cfg.get("prep_name", ""), cfg.get("prep_desig", "")) if x)
-    if prep:
-        t(pg, X0, y + 13, prep, 9)
     pg.line(X0, y + 46, X0 + 130, y + 46, 0.6, (0.3, 0.3, 0.3))
-    t(pg, X0, y + 58, COMPANY["sign"][1], 9)
+    t(pg, X0, y + 58, prep_name(cfg), 9, True)
+    if cfg.get("prep_desig"):
+        t(pg, X0, y + 70, cfg["prep_desig"], 9)
     return pages
 
 

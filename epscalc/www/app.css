@@ -245,3 +245,8 @@ body.desk { display: grid; grid-template-columns: 178px minmax(0, 1fr); grid-tem
   padding: 2px 8px; font-weight: 600; border-top: 1px solid #dfe5ec; }
 .minisw { padding: 4px 2px 8px; font-size: 13.5px; color: #44515e; }
 .desk .minisw { display: none; }
+/* invoice log */
+.logr { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid #e6ebf0; }
+.logr > div:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.logr .logt { font-weight: 700; white-space: nowrap; }
+.logr .x { flex: none; }
