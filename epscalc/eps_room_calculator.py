@@ -26,7 +26,7 @@ MAX_BAY = 15.0                   # ft, columns along the length at most 15 ft ap
 MAX_SPAN = 35.0                  # ft, longest truss without any extra support: no columns inside the span
 EDGE_OFF = 0.5          # ft, edge purlin offset inward from the wall line: 6 in standard
 CUT_OVER_IN = 10        # in, a cut end roof sheet needs this much over the end column
-APP_VERSION = "24.0.6"  # x.y.z, the same as epscalc/__init__.py (tools/release.py changes both)
+APP_VERSION = "24.0.7"  # x.y.z, the same as epscalc/__init__.py (tools/release.py changes both)
 VERSION_TXT = re.sub(r"(\.0)+$", "", APP_VERSION)    # shown in the window title and on every PDF page: "24", "24.0.1"
 _HERE = os.path.dirname(os.path.abspath(__file__))
 # The user's files: in the laptop app folder's "data" folder (never replaced by an update); next to this file when it
@@ -4613,14 +4613,18 @@ class App(tk.Tk):
 
     def write_pdf(self, path, opts=None):
         opts = opts or dict(quote=False, drawings=True, materials=True, price=False, rate=0.0)
-        p, lay = self.last_p, self.layout
+        p, lay = self.last_p, self.layout          # both None: no room yet, quotation with typed lines only
+        if p is None or lay is None:
+            opts = dict(opts, materials=False, drawings=False, price=False, room_line=False)
         today = datetime.date.today().strftime("%d %b %Y")
-        roof = "Gable" if p["gable"] else "Single slope"
-        sub = (f"{fmt(p['span'])} span x {fmt(p['length'])} long, {roof}, eave {fmt(p['eave'])}, ridge {fmt(p['ridge'])}, "
-               f"{p['thick']:g} in panels.   {today}")
+        sub = today
+        if p:
+            roof = "Gable" if p["gable"] else "Single slope"
+            sub = (f"{fmt(p['span'])} span x {fmt(p['length'])} long, {roof}, eave {fmt(p['eave'])}, ridge {fmt(p['ridge'])}, "
+                   f"{p['thick']:g} in panels.   {today}")
         pages = []
         # ---- material list for the installer: pieces and quantities, no rates or amounts
-        area = opts.get("area") or lay["L"] * lay["S"]       # floor, or projected when chosen (quotation only)
+        area = opts.get("area") or (lay["L"] * lay["S"] if lay else 0)   # floor, or projected when chosen (quotation only)
         area_lab = "Projected area" if opts.get("area_mode") == "projected" else "Covered area"
 
         def estimate_box(pg, x, y):              # price summary for the customer: area, rate, total, nothing else
@@ -4637,7 +4641,7 @@ class App(tk.Tk):
                 pg.text(x + 6, yy, a_, 8.5, "F2" if bold else "F1")
                 fm = tkfont.Font(root=self, family="Helvetica", size=-12, weight="bold" if bold else "normal")
                 pg.text(x + w_ - 6 - fm.measure(b_) * 8.5 / 12, yy, b_, 8.5, "F2" if bold else "F1")
-        rows = [list(r) for r in self.res["install"]] + [
+        rows = [list(r) for r in (self.res["install"] if self.res else [])] + [
             [c["name"].get().strip(), num(c["qty"].get()) or "", c["uom"].get().strip(), "added by hand"]
             for c in self.rates.custom if c["name"].get().strip()]
         notes = [ln for ln in self.note.get("1.0", "end").strip().splitlines() if ln.strip()]
@@ -4768,7 +4772,7 @@ class App(tk.Tk):
             if title == "Quotation":
                 continue
             page_frame(pg, f"{COMPANY['name']} - {title}", sub, n, len(pages))
-        write_pdf(path, [pg for _, pg in pages], title=f"EPS room {p['span']:g} x {p['length']:g}")
+        write_pdf(path, [pg for _, pg in pages], title=f"EPS room {p['span']:g} x {p['length']:g}" if p else "Quotation")
 
 
 # ----------------------------------------------------------------------------

@@ -536,7 +536,7 @@ function fillCosts() {
 }
 function drawQuote() {
   const el = $("#tab-quote");
-  if (!R.ok) { el.innerHTML = `<div class="err">Enter the room details first.</div>`; return; }
+  if (!R.ok) { el.innerHTML = `<div class="err"><b>Room details missing.</b> The costs and the rate per sq ft on this tab come from the room. Fill in the Room tab first. A quotation made only of extra lines can still be made on the PDF tab.</div>`; return; }
   const ln = (k, t, cls = "") => `<div class="q ${cls}"><span>${t}<small id="qh-${k}"></small></span><span id="q-${k}"></span></div>`;
   el.innerHTML = `<div class="hint" style="margin-bottom:8px">Internal only: never printed for the customer.</div>
   <div class="card"><h3>1. Materials at cost</h3>${ln("panel", "Wall panels")}${ln("roof", "Roof panels")}
@@ -578,29 +578,31 @@ function fillQuote() {
 /* ---------- PDF tab ---------- */
 function drawPdf() {
   const el = $("#tab-pdf"), P = S.pdf, cfg = store.quote_cfg;
-  if (!R.ok) { el.innerHTML = `<div class="err">Enter the room details first.</div>`; return; }
+  const room = !!(R && R.ok);              // no room: a quotation of typed lines only; line 1, material list and drawings wait for the room
+  const off = room ? "" : " disabled";
   const jf = (k, lab, ph = "") => `<div class="f wide"><label>${lab}</label><input data-p="${k}" value="${esc(P[k])}" placeholder="${esc(ph)}"></div>`;
   const cf = (k, lab, mode = "text") => `<div class="f wide"><label>${lab}</label><input class="y" data-cfg="${k}" inputmode="${mode}" value="${esc(cfg[k])}"${k === "prep_name" ? ' placeholder="Ali Abbas"' : ""}></div>`;
   const ct = (k, lab) => `<div class="mini" style="margin:6px 0"><label>${lab}</label><textarea class="y" rows="2" data-cfg="${k}">${esc(cfg[k])}</textarea></div>`;
   const t = new Date(), today = `${t.getDate()}-${t.toLocaleString("en-US", { month: "short" })}-${String(t.getFullYear()).slice(2)}`;
   el.innerHTML = `<div class="card"><h3>What goes into the PDF</h3>
     <label class="chk"><input type="checkbox" id="p-quote" ${P.quote ? "checked" : ""}>Quotation (your letterhead, page 1)</label>
-    <label class="chk"><input type="checkbox" id="p-materials" ${P.materials ? "checked" : ""}>Material list (installer list, no prices)</label>
-    <label class="chk"><input type="checkbox" id="p-drawings" ${P.drawings ? "checked" : ""}>Drawings (plan, roof, cross section, walls)</label>
+    <label class="chk${off ? " dim" : ""}"><input type="checkbox" id="p-materials" ${P.materials && room ? "checked" : ""}${off}>Material list (installer list, no prices)</label>
+    <label class="chk${off ? " dim" : ""}"><input type="checkbox" id="p-drawings" ${P.drawings && room ? "checked" : ""}${off}>Drawings (plan, roof, cross section, walls)</label>
     <div class="hint">Costs, margin, misc items and material rates are never printed.</div></div>
   <div id="qpart">
+  ${room ? "" : `<div class="err warnq"><b>Room details missing.</b> The room line (area x rate), material list and drawings are left out. You can still make a quotation from the extra lines below, or fill in the Room tab first.</div>`}
   <div class="card"><h3>Price</h3>
-    <label class="chk"><input type="checkbox" id="p-room" ${P.room_line ? "checked" : ""}>Room line on the quotation (line 1: area x rate, with the room points)</label>
-    <div class="hint">Untick to quote only the extra lines you type below.</div>
-    <div id="rpart">
+    <label class="chk${off ? " dim" : ""}"><input type="checkbox" id="p-room" ${P.room_line && room ? "checked" : ""}${off}>Room line on the quotation (line 1: area x rate, with the room points)</label>
+    <div class="hint">${room ? "Untick to quote only the extra lines you type below." : "Enter the room details to add the room line."}</div>
+    ${room ? `<div id="rpart">
     <div class="f"><label>${esc(C.quote.area_label)} (sq ft)</label><b>${esc(C.quote.area)}</b></div>
     <div class="f"><label>Rate per sq ft<small class="hint" style="display:block">blank = from the Quote tab</small></label><input class="y" id="p-rate" inputmode="decimal" value="${esc(P.rate)}" placeholder="${esc(C.quote.rate)}"></div>
-    <div class="f"><label>Estimated total</label><b id="p-est"></b></div></div></div>
+    <div class="f"><label>Estimated total</label><b id="p-est"></b></div></div>` : ""}</div>
   <div class="card"><h3>This job</h3>${jf("to", "To")}${jf("att", "Att")}${jf("project", "Project")}${jf("date", "Date", today)}
-    <div class="rpart2">${jf("heading", "Line 1 heading", R.heading)}${jf("sub", "Line 1 sub-line")}</div></div>
-  <div class="card rpart2"><h3>Room points</h3><div class="hint">Untick to leave a point out. White = worked out for this job; yellow = your spec (saved).</div>
+    ${room ? `<div class="rpart2">${jf("heading", "Line 1 heading", R.heading)}${jf("sub", "Line 1 sub-line")}</div>` : ""}</div>
+  ${room ? `<div class="card rpart2"><h3>Room points</h3><div class="hint">Untick to leave a point out. White = worked out for this job; yellow = your spec (saved).</div>
     ${R.points.map(([k, lab, txt]) => `<div class="pt"><label class="chk"><input type="checkbox" data-pon="${k}" ${P.off[k] ? "" : "checked"}>${esc(lab)}</label>
-      <textarea rows="2" data-auto="${k}">${esc(txt)}</textarea><textarea class="y" rows="2" data-spec="${k}" placeholder="spec (saved)">${esc(cfg.spec[k] || "")}</textarea></div>`).join("")}</div>
+      <textarea rows="2" data-auto="${k}">${esc(txt)}</textarea><textarea class="y" rows="2" data-spec="${k}" placeholder="spec (saved)">${esc(cfg.spec[k] || "")}</textarea></div>`).join("")}</div>` : ""}
   <div class="card"><h3>Extra priced lines (this job)</h3><div class="hint">Blank sqft = lump sum.</div>
     ${P.extra.map((x, i) => `<div class="oc xl"><div class="h">Line ${i + 1}<span class="hb">${moveBtns("xmv", i, P.extra.length)}<button class="x" data-xdel="${i}">✕</button></span></div><div class="mini"><label>Description</label><input data-x="${i}" data-j="0" value="${esc(x[0])}"></div>
       <div class="row2" style="margin-top:4px"><div class="mini"><label>Sqft</label><input data-x="${i}" data-j="1" inputmode="decimal" value="${esc(x[1])}"></div>
@@ -614,8 +616,8 @@ function drawPdf() {
   <div class="btns"><button class="btn" id="savePdf">Save PDF</button><button class="btn alt" id="sharePdf">Share (WhatsApp…)</button></div>`;
   const onQ = () => {
     $("#qpart").style.display = P.quote ? "" : "none";
-    const r = P.room_line !== false;
-    $("#rpart").style.display = r ? "" : "none";
+    const r = room && P.room_line !== false;
+    if ($("#rpart")) $("#rpart").style.display = r ? "" : "none";
     el.querySelectorAll(".rpart2").forEach(x => x.style.display = r ? "" : "none");
   };
   $("#p-room").onchange = e => { P.room_line = e.target.checked; onQ(); persistSoon(); };
@@ -623,7 +625,7 @@ function drawPdf() {
   $("#p-quote").onchange = e => { P.quote = e.target.checked; onQ(); persistSoon(); };
   $("#p-materials").onchange = e => { P.materials = e.target.checked; persistSoon(); };
   $("#p-drawings").onchange = e => { P.drawings = e.target.checked; persistSoon(); };
-  $("#p-rate").oninput = e => { P.rate = e.target.value; est(); persistSoon(); };
+  if ($("#p-rate")) $("#p-rate").oninput = e => { P.rate = e.target.value; est(); persistSoon(); };
   el.querySelectorAll("[data-p]").forEach(i => i.oninput = () => { P[i.dataset.p] = i.value; persistSoon(); });
   el.querySelectorAll("[data-cfg]").forEach(i => i.oninput = () => { cfg[i.dataset.cfg] = i.value; persistSoon(); });
   el.querySelectorAll("[data-spec]").forEach(i => i.oninput = () => { cfg.spec[i.dataset.spec] = i.value; persistSoon(); });
@@ -641,19 +643,20 @@ function drawPdf() {
   onQ(); est();
 }
 function est() {
+  if (!R || !R.ok || !C || !C.quote) return;
   const r = parseFloat((S.pdf.rate || "").replace(/,/g, "")) || C.quote.rate_num;
   const e = $("#p-est"); if (e) e.textContent = r ? Math.round(C.quote.area_num * r).toLocaleString("en-US") : "";
 }
 function makePdf(share) {
-  const P = S.pdf, cfg = store.quote_cfg;
-  const pts = R.points.map(([k, lab]) => [k, lab, !P.off[k], $(`[data-auto="${k}"]`).value, cfg.spec[k] || ""]);
-  const name = (P.to.trim() ? P.to.trim().replace(/[\\/:*?"<>|]/g, "") + " - " : "") + R.name + ".pdf";
+  const P = S.pdf, cfg = store.quote_cfg, room = !!(R && R.ok);
+  const pts = room ? R.points.map(([k, lab]) => [k, lab, !P.off[k], $(`[data-auto="${k}"]`).value, cfg.spec[k] || ""]) : [];
+  const name = (P.to.trim() ? P.to.trim().replace(/[\\/:*?"<>|]/g, "") + " - " : "") + (room ? R.name : "Quotation") + ".pdf";
   sendFile(name, "application/pdf", () => {
     let b64;
     try {
-      b64 = API.make_pdf(JSON.stringify({ quote: P.quote, materials: P.materials, drawings: P.drawings, room_line: P.room_line !== false,
-        rate: P.rate.trim() || String(C.quote.rate_num),
-        to: P.to, att: P.att, project: P.project, date: P.date, heading: P.heading.trim() || R.heading, sub: P.sub,
+      b64 = API.make_pdf(JSON.stringify({ quote: P.quote, materials: room && P.materials, drawings: room && P.drawings, room_line: room && P.room_line !== false,
+        rate: P.rate.trim() || (room ? String(C.quote.rate_num) : ""),
+        to: P.to, att: P.att, project: P.project, date: P.date, heading: P.heading.trim() || (room ? R.heading : ""), sub: P.sub,
         points: pts, extra: P.extra, cfg }));
     } catch (e) {
       const m = String(e).trim().split("\n").pop().replace(/^ValueError: /, "");

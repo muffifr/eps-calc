@@ -258,7 +258,7 @@ class _Pdf:                                        # just enough of the laptop w
     write_pdf = E.App.write_pdf
 
     def __init__(self):
-        self.last_p, self.layout, self.res = LAST["p"], LAST["layout"], LAST["res"]
+        self.last_p, self.layout, self.res = LAST.get("p"), LAST.get("layout"), LAST.get("res")   # None: no room yet
         self.note = _Note(LAST.get("notes", []))
         self.rates = _Rates(LAST.get("custom", []))
 
@@ -267,9 +267,11 @@ def make_pdf(js):
     """PDF window -> base64 PDF (quotation and/or material list, as on the laptop; no drawings yet).
     js: quote, materials, rate, job fields, points [[key, label, on, auto, spec]], extra [[desc, sqft, rate]],
     cfg (quote_cfg)."""
-    if not LAST:
-        raise ValueError("Enter the room details first.")
     d = json.loads(js)
+    if not LAST.get("layout"):                     # no room yet: only a quotation made of typed lines
+        if d.get("materials") or d.get("drawings"):
+            raise ValueError("The material list and drawings need the room details. Untick them, or enter the room first.")
+        d["room_line"] = False
     if not (d.get("quote") or d.get("materials") or d.get("drawings")):
         raise ValueError("Tick at least one thing to put in the PDF.")
     rt = E.num(d.get("rate", ""))
@@ -304,7 +306,7 @@ def make_pdf(js):
                 rate=rt or 0.0, extra=extra, points=points, terms=terms, cfg=cfg,
                 to=d.get("to", ""), att=d.get("att", ""), project=d.get("project", ""),
                 date=d.get("date", "") or f"{today.day}-{today:%b-%y}", heading=d.get("heading", ""),
-                sub=d.get("sub", ""), room_line=room_line, area=E.quote_area(LAST["layout"], mode), area_mode=mode)
+                sub=d.get("sub", ""), room_line=room_line, area=E.quote_area(LAST["layout"], mode) if LAST.get("layout") else 0, area_mode=mode)
     path = os.path.join(tempfile.gettempdir(), "eps_out.pdf")
     _Pdf().write_pdf(path, opts)
     with open(path, "rb") as f:
