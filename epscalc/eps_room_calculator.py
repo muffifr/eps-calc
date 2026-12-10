@@ -20,12 +20,13 @@ from tkinter import filedialog, messagebox, ttk
 # ----------------------------------------------------------------------------
 WALL_W, ROOF_W = 3.8, 3.2        # ft, panel width used for square-foot totals
 ROOF_SHEET = 38 / 12             # ft, effective roof sheet width for counting sheets
+DEF_THICK = 2.0                  # in, default panel thickness (walls; partition and roof follow it when blank)
 WALL_COVER, COL_IN = 45, 3       # in, wall panel cover; column counted as 3 in
 MAX_BAY = 15.0                   # ft, columns along the length at most 15 ft apart (the purlin sags beyond)
 MAX_SPAN = 35.0                  # ft, longest truss without any extra support: no columns inside the span
 EDGE_OFF = 0.5          # ft, edge purlin offset inward from the wall line: 6 in standard
 CUT_OVER_IN = 10        # in, a cut end roof sheet needs this much over the end column
-APP_VERSION = "24.0.4"  # x.y.z, the same as epscalc/__init__.py (tools/release.py changes both)
+APP_VERSION = "24.0.5"  # x.y.z, the same as epscalc/__init__.py (tools/release.py changes both)
 VERSION_TXT = re.sub(r"(\.0)+$", "", APP_VERSION)    # shown in the window title and on every PDF page: "24", "24.0.1"
 _HERE = os.path.dirname(os.path.abspath(__file__))
 # The user's files: in the laptop app folder's "data" folder (never replaced by an update); next to this file when it
@@ -4169,7 +4170,7 @@ class App(tk.Tk):
         r += 1
         r = self.entry(left, r, "Overhang (blank = auto)", "overhang", "1'", "Blank = auto: 1 ft if length x span is over 500 sq ft, else 6 in")
         r = self.entry(left, r, "Roof sheet length (blank = auto)", "roof_len", "", "Blank = auto: slope length + overhang at each eave, rounded up to the next inch")
-        r = self.entry(left, r, "Wall panel thickness (in)", "thick", "2", "U channel is as wide as the panel, C channel is 1 in wider", mode="num")
+        r = self.entry(left, r, "Wall panel thickness (in)", "thick", "2", "Default 2 in (blank = 2). U channel is as wide as the panel, C channel is 1 in wider", mode="num")
         r = self.entry(left, r, "Partition thickness (in)", "thick_p", "", "Blank = same as the walls", mode="num")
         r = self.entry(left, r, "Roof panel thickness (in)", "thick_r", "", "Blank = same as the walls", mode="num")
         r = self.combo(left, r, "Wall vertical channel", "vert", ["C channel", "U channel"], "C channel")
@@ -4401,7 +4402,7 @@ class App(tk.Tk):
             partitions=self.field("parts", "Partitions", parse_list),
             doors=self.doors.get(),
             windows=self.wins.get(),
-            thick=self.field("thick", "Wall panel thickness", parse_in),
+            thick=self.field("thick", "Wall panel thickness", parse_in) if g["thick"].get().strip() else DEF_THICK,
             thick_p=parse_in(g["thick_p"].get()) if g["thick_p"].get().strip() else None,
             thick_r=parse_in(g["thick_r"].get()) if g["thick_r"].get().strip() else None,
             truss_tube=self.field("truss_tube", "Truss tube", auto_or(parse_tube)),
@@ -4474,6 +4475,7 @@ class App(tk.Tk):
             return
         for k in ("span", "length", "eave", "ridge", "overhang", "bays", "parts", "thick", "thick_p", "thick_r", "spare"):
             self.v[k].set("")
+        self.v["thick"].set(f"{DEF_THICK:g}")                  # panel thickness goes back to the default, 2 in
         self.doors.set_rows([], notify=False)
         self.wins.set_rows([], notify=False)
         self.schedule()

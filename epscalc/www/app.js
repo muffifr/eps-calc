@@ -196,7 +196,7 @@ function buildRoom() {
     ${fIn("roof_len", "Roof sheet length (blank = auto)", LEN, "Blank = auto: slope length + overhang at each eave, rounded up to the next inch")}
   </div>
   <div class="card" data-card="panels"><h3>Panels</h3>${MINI("panels")}
-    ${fIn("thick", "Wall panel thickness (in)", NUM, "U channel is as wide as the panel, C channel is 1 in wider")}
+    ${fIn("thick", "Wall panel thickness (in)", NUM, "Default 2 in (blank = 2). U channel is as wide as the panel, C channel is 1 in wider")}
     ${fIn("thick_p", "Partition thickness (in)", NUM, "Blank = same as the walls")}
     ${fIn("thick_r", "Roof panel thickness (in)", NUM, "Blank = same as the walls")}
     ${fSel("vert", "Wall vertical channel", ["C channel", "U channel"])}
@@ -353,6 +353,7 @@ function drawMinisSoon() { clearTimeout(miniTimer); miniTimer = setTimeout(() =>
 function clearAll() {
   ask("Clear all", `<p>Clear all entered sizes and dimensions?${DESK ? " (Undo can bring them back.)" : ""}</p>`, "Clear", () => {
     for (const k of SIZE_KEYS) S.fields[k] = "";
+    S.fields.thick = "2";                 // panel thickness goes back to the default, 2 in
     S.doors = []; S.windows = []; buildRoom(); recalc(); showTab("room");
   });
 }
@@ -360,6 +361,7 @@ const SIZE_KEYS = ["span", "length", "eave", "ridge", "overhang", "roof_len", "b
 function emptyJob() {                     // New job: no sizes, no doors or windows, no quoted figures (saved rates stay)
   const s = sample();
   for (const k of SIZE_KEYS) s.fields[k] = "";
+  s.fields.thick = "2";
   s.doors = []; s.windows = [];
   return s;
 }
@@ -1177,7 +1179,7 @@ function nudgeKey(e) {
   if (el.dataset.k && NUDGE[el.dataset.k]) {
     mode = NUDGE[el.dataset.k];
     if (el.id === "f-" + el.dataset.k && R && R.ok) {
-      blank = { ridge: R.auto.ridge, overhang: R.auto.overhang, roof_len: R.auto.roof_len, thick_p: S.fields.thick, thick_r: S.fields.thick }[el.dataset.k] || "";
+      blank = { ridge: R.auto.ridge, overhang: R.auto.overhang, roof_len: R.auto.roof_len, thick_p: S.fields.thick || "2", thick_r: S.fields.thick || "2", thick: "2" }[el.dataset.k] || "";
     }
   } else if (el.dataset.o) mode = "len";
   if (!mode) return;
@@ -1250,7 +1252,6 @@ document.addEventListener("focusout", e => {
    invoices.json = { last: { prefix, next, width, at }, log: [invoice entries], at } */
 const SYNC_REPO = "muffifr/eps-calc-data", PRICE_PIN = "0000";
 let SYNC = { repo: SYNC_REPO, token: "", device: "", api: "https://api.github.com", prices_at: "", prices_by: "", prices_dirty: false };
-let PRICE_EDIT = false;
 const syncOn = () => !!(SYNC.token && SYNC.repo);
 const saveSync = () => LS.setItem("eps_sync", JSON.stringify(SYNC));
 const b64enc = s => btoa(unescape(encodeURIComponent(s)));
@@ -1283,7 +1284,7 @@ const offline = e => /fetch|network|load failed/i.test(String(e && e.message || 
 const priceData = () => ({ rates: store.rates, kg_rate: store.kg_rate, pipe_rates: store.pipe_rates, custom: store.custom, misc: store.misc });
 async function pricesPull(loud) {
   if (!syncOn()) return;
-  if (PRICE_EDIT || SYNC.prices_dirty) { if (loud) toast("Your price changes are not uploaded yet: upload them first."); return; }
+  if (SYNC.prices_dirty) { if (loud) toast("Your price changes are not uploaded yet: upload them, or use Discard my price changes."); return; }
   try {
     const { data } = await ghGet("prices.json");
     if (!data) { if (loud) toast("No price list on GitHub yet. Edit prices and upload them once."); return; }
@@ -1311,34 +1312,35 @@ async function pricesPush(force) {
       toast("Someone uploaded at the same moment: try again.", 4000); return;
     }
     SYNC.prices_at = at; SYNC.prices_by = SYNC.device; SYNC.prices_dirty = false; saveSync();
-    PRICE_EDIT = false; recost(true); toast("Prices uploaded. Other devices get them when they open EPS Calc.", 4000);
+    recost(true); toast("Prices uploaded. Other devices get them when they open EPS Calc.", 4000);
   } catch (e) { toast(offline(e) ? "No internet: prices are saved on this device; upload again when online." : "Not uploaded: " + e.message, 6000); }
 }
-function lockBar() {
-  const by = SYNC.prices_at ? ` Last upload: ${esc(SYNC.prices_by || "")}, ${esc(nice(SYNC.prices_at))}.` : "";
-  if (!PRICE_EDIT) return `<div class="lockbar"><span>🔒 Prices are locked.${syncOn() ? by : ""}${SYNC.prices_dirty ? " <b>Changes not uploaded yet.</b>" : ""}</span>
-    <button class="btn alt sm" data-unlock>Edit prices</button>${syncOn() && SYNC.prices_dirty ? `<button class="btn sm" data-upload>Upload prices</button>` : ""}</div>`;
-  return `<div class="lockbar on"><span>🔓 Editing prices${syncOn() ? ". Upload when done so other devices get them." : "."}</span>
-    ${syncOn() ? `<button class="btn sm" data-upload>Upload prices</button>` : ""}<button class="btn alt sm" data-lock>${syncOn() ? "Lock (upload later)" : "Done"}</button></div>`;
+function lockBar() {                               // only with sync on: where the prices came from, and the upload button
+  if (!syncOn()) return "";
+  const by = SYNC.prices_at ? `Price list from GitHub: ${esc(SYNC.prices_by || "")}, ${esc(nice(SYNC.prices_at))}.` : "No price list on GitHub yet.";
+  if (!SYNC.prices_dirty) return `<div class="lockbar"><span>${by} Changes you make here stay on this device until you upload them.</span></div>`;
+  return `<div class="lockbar on"><span><b>Price changes on this device only.</b> Upload them (PIN) so other devices get them.</span>
+    <button class="btn sm" data-upload>Upload prices</button></div>`;
 }
-function lockPrices(el) {
+function lockPrices(el) {                          // prices are free to change here; mark them as changed for the upload
   if (el.id === "tab-quote") { const c = el.querySelector("[data-m]"); const card = c ? c.closest(".card") : $("#addMisc").closest(".card"); card.insertAdjacentHTML("afterbegin", lockBar()); }
+  const mark = () => { if (syncOn() && !SYNC.prices_dirty) { SYNC.prices_dirty = true; saveSync(); refreshBars(); } };
   const sel = '#kg, [data-pipe], [data-rate]:not([data-job="1"]), [data-c][data-f="rate"], [data-c][data-f="name"], [data-c][data-f="uom"], [data-m]';
-  el.querySelectorAll(sel).forEach(i => { i.disabled = !PRICE_EDIT; if (PRICE_EDIT) i.addEventListener("input", () => { if (!SYNC.prices_dirty) { SYNC.prices_dirty = true; saveSync(); } }); });
-  el.querySelectorAll("#addCustom, [data-cdel], #addMisc, [data-mdel]").forEach(b => { b.disabled = !PRICE_EDIT; b.style.opacity = PRICE_EDIT ? "" : ".45"; });
-  el.querySelectorAll("[data-unlock]").forEach(b => b.onclick = () => askPin(() => { PRICE_EDIT = true; recost(true); }));
-  el.querySelectorAll("[data-lock]").forEach(b => b.onclick = () => { PRICE_EDIT = false; recost(true); });
-  el.querySelectorAll("[data-upload]").forEach(b => b.onclick = () => pricesPush(false));
+  el.querySelectorAll(sel).forEach(i => i.addEventListener("input", mark));
+  el.querySelectorAll("#addCustom, [data-cdel], #addMisc, [data-mdel]").forEach(b => b.addEventListener("click", mark, true));
+  wireBars(el);
 }
-function askPin(ok) {
-  sheet(`<h3 style="margin:0 0 6px">Edit prices</h3><div class="hint">Type the PIN to change the price list.</div>
+function wireBars(el) { el.querySelectorAll("[data-upload]").forEach(b => b.onclick = () => askPin(() => pricesPush(false), "Upload prices", "Type the PIN to upload the price list to the other devices.")); }
+function refreshBars() { document.querySelectorAll(".lockbar").forEach(b => { const box = b.parentElement; b.outerHTML = lockBar(); wireBars(box); }); }
+function askPin(ok, title = "Upload prices", hint = "Type the PIN.") {
+  sheet(`<h3 style="margin:0 0 6px">${esc(title)}</h3><div class="hint">${esc(hint)}</div>
     <input id="pin" type="password" inputmode="numeric" autocomplete="off" style="width:100%;margin:8px 0" placeholder="PIN">
     <div class="err hide" id="pinErr">Wrong PIN.</div>
-    <div class="btns"><button class="btn alt" id="pinNo">Cancel</button><button class="btn" id="pinOk">Unlock</button></div>`);
+    <div class="btns"><button class="btn alt" id="pinNo">Cancel</button><button class="btn" id="pinOk">OK</button></div>`);
   const go = () => { if ($("#pin").value === PRICE_PIN) { closeSheet(); ok(); } else { $("#pinErr").classList.remove("hide"); $("#pin").select(); } };
   $("#pinOk").onclick = go; $("#pinNo").onclick = closeSheet;
   $("#pin").onkeydown = e => { if (e.key === "Enter") go(); };
-  setTimeout(() => $("#pin").focus(), 50);
+  setTimeout(() => { const p = $("#pin"); if (p) p.focus(); }, 50);
 }
 
 /* invoices: a queue of changes made on this device, sent when there is internet */
@@ -1418,12 +1420,13 @@ function syncCardWire(host) {
       const j = await r.json();
       if (j.permissions && !j.permissions.push) throw new Error("the key may read but not write to " + SYNC.repo);
       await pricesPull(false); await invPush();
+      if (R && R.ok) recost(true);              // the Rates and Quote tabs show the sync bar now
       again(); toast(`Connected to ${SYNC.repo}${j.private === false ? " (warning: this repo is public)" : ""}.`, 4000);
     } catch (e) { $("#syMsg").textContent = "Not connected: " + (offline(e) ? "no internet." : e.message + "."); }
   };
   if ($("#syNow")) $("#syNow").onclick = async () => { await pricesPull(true); await invPush(); again(); };
   if ($("#syDiscard")) $("#syDiscard").onclick = () => ask("Discard price changes", "<p>Forget the price changes on this device that were not uploaded, and take the price list from GitHub?</p>", "Discard", () => {
-    SYNC.prices_dirty = false; SYNC.prices_at = ""; PRICE_EDIT = false; saveSync(); pricesPull(true).then(again); });
+    SYNC.prices_dirty = false; SYNC.prices_at = ""; saveSync(); pricesPull(true).then(again); });
   if ($("#syOff")) $("#syOff").onclick = () => ask("Remove the key", "<p>Stop syncing on this device? Prices and invoices stay as they are on this device.</p>", "Remove", () => {
-    SYNC.token = ""; saveSync(); again(); });
+    SYNC.token = ""; saveSync(); if (R && R.ok) recost(true); again(); });
 }
