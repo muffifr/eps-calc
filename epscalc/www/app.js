@@ -184,7 +184,7 @@ function fChk(key, label) {
 }
 function buildRoom() {
   const W = D.wall_types;
-  $("#tab-room").innerHTML = `${DESK ? "" : `<label class="chk minisw"><input type="checkbox" id="miniOn" ${SET.minis ? "checked" : ""}>Small drawings in each section</label>`}<div class="rin"><div class="rcol">
+  $("#tab-room").innerHTML = `${DESK ? "" : `<label class="chk minisw"><input type="checkbox" id="miniOn" ${SET.minis ? "checked" : ""}>Drawing at the top (follows the section you are in)</label><div class="cmini pinmini" data-mini="pin"></div>`}<div class="rin"><div class="rcol">
   <div class="card" data-card="size"><h3>Size and roof</h3>${MINI("size")}
     ${fIn("span", "Span (ft)")}${fIn("length", "Length (ft)")}
     ${fSel("roof", "Roof type", ["Gable", "Single slope"])}
@@ -268,6 +268,16 @@ function buildRoom() {
       const m = e.target.closest(".cmini");
       if (m && m.dataset.page !== undefined) { dPage = +m.dataset.page; showTab("draw"); }
     });
+    let st = null;                          // scrolling: the pinned drawing follows the section just under it
+    $("#tab-room").onscroll = () => { clearTimeout(st); st = setTimeout(() => {
+      const pin = $(".pinmini"); if (!pin || pin.classList.contains("off")) return;
+      const y = pin.getBoundingClientRect().bottom + 12, ae = document.activeElement;
+      if (ae && ae.closest && ae.closest("#tab-room [data-card]")) {            // typing: keep the section of the box you are in while it is on screen
+        const r = ae.getBoundingClientRect(); if (r.bottom > y && r.top < innerHeight) return;
+      }
+      const c = [...document.querySelectorAll("#tab-room [data-card]")].find(x => x.getBoundingClientRect().bottom > y + 40);
+      if (c && c.dataset.card !== PINCARD) { PINCARD = c.dataset.card; drawMinis(); }
+    }, 120); };
   }
   drawOpenings();
 }
@@ -339,9 +349,10 @@ function followFocus(el) {
   const t = focOf(el); if (!t) return;
   if (DESK) { if (PIN) return; FOC = t; dPage = t.page; drawSide(); return; }
   const card = el.closest("[data-card]"); if (!card) return;
-  CARDFOC[card.dataset.card] = t; drawMinis(card.dataset.card);
+  CARDFOC[card.dataset.card] = t; PINCARD = card.dataset.card; drawMinis();
 }
-function MINI(card) { return DESK ? "" : `<div class="cmini" data-mini="${card}"></div>`; }
+function MINI(card) { return ""; }         // v24.0.9: one drawing pinned at the top of the phone Room tab instead of one per section
+let PINCARD = "size";                         // phone: the section the pinned drawing shows
 function pageOf(i) { if (!dCache[i]) dCache[i] = JSON.parse(API.drawing(i)); return dCache[i]; }
 function focusSvg(t, aspect) {             // the drawing, zoomed to t.view (kept at the box's shape), t.hl outlined
   const [name, svg, marks] = pageOf(t.page);
@@ -362,7 +373,7 @@ function focusSvg(t, aspect) {             // the drawing, zoomed to t.view (kep
 function drawMinis(only) {                 // phone: a small drawing at the top of each section
   if (DESK) return;
   document.querySelectorAll(".cmini").forEach(el => {
-    const card = el.dataset.mini;
+    const card = el.dataset.mini === "pin" ? PINCARD : el.dataset.mini;
     if (only && card !== only) return;
     if (!SET.minis || !R || !R.ok) { el.innerHTML = ""; el.classList.add("off"); return; }
     el.classList.remove("off");

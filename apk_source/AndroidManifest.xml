@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.aliabbas.epscalc" android:versionCode="2408" android:versionName="24.0.8">
+    package="com.aliabbas.epscalc" android:versionCode="2409" android:versionName="24.0.9">
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
     <!-- updates: read version.json and download the new APK from GitHub; then Android's installer asks the user -->
     <uses-permission android:name="android.permission.INTERNET" />
