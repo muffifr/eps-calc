@@ -1288,6 +1288,93 @@ document.addEventListener("focusout", e => {
   if (v !== i.value) { i.value = v; store.quote_cfg[k] = v; persistSoon(); }
 });
 
+/* ---------- v24.0.8: small sums in number boxes (12.5*4+3, (10+2)/2, 10'6 + 2'3) and a tidy format when you leave a box ----------
+   Lengths 9'-3", inches 3", tube walls 1.5 mm, money and quantities 125,000. A box that cannot be read is left as typed. */
+const BOX_KIND = { span: "ft", length: "ft", eave: "ft", ridge: "ft", overhang: "ft", roof_len: "ft", bays: "ftlist", parts: "ftlist",
+  thick: "in", thick_p: "in", thick_r: "in", joint: "in", purlin_ch: "in", col_mm: "mm", purlin_mm: "mm", brace_mm: "mm", truss_mm: "mm", spare: "int" };
+function boxKind(el) {
+  if (!el || el.tagName !== "INPUT" || el.type === "password" || el.type === "checkbox") return null;
+  const d = el.dataset;
+  if (d.k) return BOX_KIND[d.k] || null;
+  if (d.o === "doors") return [0, 1, 4].includes(+d.j) ? "ft" : null;
+  if (d.o === "windows") return [0, 1, 3, 4].includes(+d.j) ? "ft" : null;
+  if (el.id === "margin") return "plain";
+  if (el.getAttribute("inputmode") === "decimal") return "money";        // rates, kg rate, qty, sq ft, amounts
+  return null;
+}
+function calcExpr(txt, kind) {             // -> number, or null when it cannot be read
+  let t = String(txt).replace(/[′’]/g, "'").replace(/[″”]/g, '"').replace(/[×]/g, "*").replace(/[÷]/g, "/").trim();
+  if (kind === "money" || kind === "plain" || kind === "int") t = t.replace(/,/g, "");
+  if (!t) return null;
+  let i = 0;
+  const sp = () => { while (t[i] === " ") i++; };
+  const numTok = () => { const m = /^\d+(?:\.\d+)?|^\.\d+/.exec(t.slice(i)); if (!m) return null; i += m[0].length; return parseFloat(m[0]); };
+  const operand = () => {                  // a number; in feet boxes also 10' / 10'6 / 10'-6" / 6"
+    sp(); const a = numTok(); if (a === null) return null;
+    if (kind === "ft") {
+      const r = t.slice(i);
+      let m = /^\s*(?:'|ft\b)/i.exec(r);
+      if (m) {
+        i += m[0].length;
+        const m2 = /^-?\s*(\d+(?:\.\d+)?)\s*(?:"|in\b)?/i.exec(t.slice(i));
+        if (m2 && (t[i] !== "-" || /^-\d/.test(t.slice(i)))) { i += m2[0].length; return a + parseFloat(m2[1]) / 12; }
+        return a;
+      }
+      m = /^\s*(?:"|in\b)/i.exec(r); if (m) { i += m[0].length; return a / 12; }
+    } else if (kind === "in") { const m = /^\s*(?:"|in\b)/i.exec(t.slice(i)); if (m) i += m[0].length; }
+    else if (kind === "mm") { const m = /^\s*mm\b/i.exec(t.slice(i)); if (m) i += m[0].length; }
+    return a;
+  };
+  const factor = () => {
+    sp();
+    if (t[i] === "-") { i++; const v = factor(); return v === null ? null : -v; }
+    if (t[i] === "+") { i++; return factor(); }
+    if (t[i] === "(") { i++; const v = expr(); sp(); if (v === null || t[i] !== ")") return null; i++; return v; }
+    return operand();
+  };
+  const term = () => {
+    let v = factor(); if (v === null) return null;
+    for (;;) { sp(); const c = t[i];
+      if (c === "*" || c === "x" || c === "X") { i++; const w = factor(); if (w === null) return null; v *= w; }
+      else if (c === "/") { i++; const w = factor(); if (w === null || w === 0) return null; v /= w; }
+      else return v; }
+  };
+  const expr = () => {
+    let v = term(); if (v === null) return null;
+    for (;;) { sp(); const c = t[i];
+      if (c === "+") { i++; const w = term(); if (w === null) return null; v += w; }
+      else if (c === "-") { i++; const w = term(); if (w === null) return null; v -= w; }
+      else return v; }
+  };
+  const v = expr(); sp();
+  return i === t.length && v !== null && isFinite(v) ? v : null;
+}
+function ftText(ft) {                      // as the drawings: 20', 9'-3", 0'-6", to 1/8 in
+  if (ft < 0) return null;
+  const inches = Math.round(ft * 96) / 8, f = Math.floor(inches / 12 + 1e-9), i = +(inches - f * 12).toFixed(3);
+  return i ? `${f}'-${i}"` : `${f}'`;
+}
+function tidyBox(txt, kind) {             // -> the tidy text, or null to leave it alone
+  if (!String(txt).trim()) return null;
+  if (kind === "ftlist") {
+    const parts = String(txt).split(/[,;]/).map(x => x.trim()).filter(Boolean).map(x => { const v = calcExpr(x, "ft"); return v === null ? null : ftText(v); });
+    return parts.includes(null) ? null : parts.join(", ");
+  }
+  const v = calcExpr(txt, kind); if (v === null) return null;
+  const r2 = x => String(+x.toFixed(2));
+  if (kind === "ft") return ftText(v);
+  if (kind === "in") return v > 0 ? `${+v.toFixed(3)}"` : null;
+  if (kind === "mm") return v > 0 ? `${+v.toFixed(2)} mm` : null;
+  if (kind === "int") return v >= 0 ? String(Math.round(v)) : null;
+  if (kind === "plain") return r2(v);
+  return v.toLocaleString("en-US", { maximumFractionDigits: 2 });       // money / qty / sq ft
+}
+document.addEventListener("focusout", e => {
+  const el = e.target, kind = boxKind(el); if (!kind) return;
+  const v = tidyBox(el.value, kind);
+  if (v !== null && v !== el.value) { el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); }
+}, true);
+
 /* ---------- online sync through a private GitHub repo: price list and invoice numbers ----------
    Settings (repo, key, device name) are kept on this device only (eps_sync), never in a backup or in the app.
    prices.json  = { rates, kg_rate, pipe_rates, custom, misc, at, by }
