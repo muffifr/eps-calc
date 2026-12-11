@@ -273,3 +273,54 @@ input:disabled, select:disabled, textarea:disabled { background: #f1f3f5; color:
 /* v24.0.9: phone Room tab: one drawing pinned at the top, following the section */
 .pinmini { position: sticky; top: -10px; z-index: 5; height: 200px; margin: 0 0 10px; box-shadow: 0 3px 8px #0002; }
 .pinmini.two { height: 270px; }
+
+/* ---------- dark mode (html.dark; Settings: Auto / Light / Dark). Drawings and the PDF stay white. ---------- */
+html.dark { color-scheme: dark; }
+html.dark body { color: #dde5ee; background: #12171d; }
+html.dark header#top { background: #123f5c; }
+html.dark nav#tabs { background: #1a2129; border-color: #2c3641; }
+html.dark nav#tabs button { color: #8d9bab; }
+html.dark nav#tabs button.on { color: #8cc4ea; }
+html.dark nav#tabs button.on i, html.dark.desk nav#tabs button.on, html.dark .desk nav#tabs button.on { background: #22384a; }
+html.dark .desk nav#tabs button { color: #b8c4d0; }
+html.dark .desk nav#tabs button:hover { background: #222c36; }
+html.dark .desk nav#tabs button.on { background: #22384a; color: #8cc4ea; }
+html.dark .card, html.dark .ml, html.dark .rt, html.dark #dbar, html.dark .desk .dmini { background: #1a2129; box-shadow: none; }
+html.dark .card h3, html.dark .hint.blue, html.dark .rt .n small, html.dark .q.big, html.dark #dTitle, html.dark .desk #mTitle,
+html.dark #splash b { color: #8cc4ea; }
+html.dark input, html.dark select, html.dark textarea { background: #10151b; border-color: #3a4652; color: #e6edf4; }
+html.dark input.y, html.dark textarea.y { background: #3a3315; }
+html.dark input.b { background: #15304a; }
+html.dark input:disabled, html.dark select:disabled, html.dark textarea:disabled { background: #1e252c; color: #8d9bab; }
+html.dark .hint, html.dark .mini label, html.dark .ml .r .how, html.dark .rt .how, html.dark .q small, html.dark .job small,
+html.dark #dTitle small, html.dark .desk #mTitle small, html.dark #splash span, html.dark #dhint, html.dark .rt .l .grey { color: #93a1b0; }
+html.dark .rt .l .qty, html.dark .minisw, html.dark .desk .invl .hint { color: #c4cfda; }
+html.dark .oc { background: #161c23; border-color: #2c3641; }
+html.dark .btn.alt, html.dark .dbtn, html.dark .mvb { background: #22384a; color: #a9d3f0; }
+html.dark .btn.red, html.dark .x, html.dark .err { background: #4a1f1d; color: #ffb4ab; }
+html.dark .notes, html.dark .upnew { background: #2f2a14; }
+html.dark .notes .w, html.dark .miss { color: #ff9b8f; }
+html.dark .ml .r, html.dark .pt, html.dark .job, html.dark .logr { border-color: #2a333d; }
+html.dark .ml .sec { background: #22303f; color: #cfe0f0; }
+html.dark .ml .sub, html.dark .upok { background: #183524; color: #a6e3b8; }
+html.dark .ml .sub .how { color: #86c49a; }
+html.dark #splash, html.dark #sheet .panel { background: #12171d; }
+html.dark #dhint { background: #12171d; }
+html.dark #dbar { border-color: #2c3641; }
+html.dark .lockbar { background: #2f2a14; border-color: #6b5a25; }
+html.dark .lockbar.on { background: #183524; border-color: #2f6b45; }
+html.dark .desk #rmat .ml { border-color: #2a333d; }
+html.dark .desk #menuBtn { background: #1a2129; color: #8cc4ea; border-color: #3a4652; }
+html.dark .desk #menuBtn:hover { background: #22384a; }
+html.dark .cmini .cmt, html.dark .desk #mpic .cmt { background: #1d2c3a; color: #a9d3f0; border-color: #2c3641; }
+html.dark .cmini, html.dark .desk #mpic { border-color: #2c3641; }
+
+/* ---------- 24.1.0: firm name, credit, structural note, phone undo ---------- */
+#splash .firm { font-style: normal; font-weight: 600; font-size: 15px; color: #1d2733; margin-top: -6px; }
+#splash .credit { position: absolute; bottom: calc(18px + env(safe-area-inset-bottom)); left: 0; right: 0; text-align: center; font-size: 12px; color: #8a96a3; }
+.credit { text-align: center; font-size: 12px; color: #8a96a3; margin-top: 6px; }
+.disc { margin-top: 14px; font-size: 12px; line-height: 1.4; color: #6b4e00; background: #fff8e1; border: 1px solid #f0d58a; border-radius: 10px; padding: 8px 10px; }
+#pUndo { font-size: 24px; padding: 4px 8px; }
+#pUndo:disabled { opacity: .35; }
+html.dark #splash .firm { color: #dde5ee; }
+html.dark .disc { background: #2f2a14; border-color: #6b5a25; color: #f0d58a; }

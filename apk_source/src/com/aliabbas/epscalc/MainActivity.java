@@ -143,7 +143,7 @@ public class MainActivity extends Activity {
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
             startActivity(i);
-            js("onUpdateDone(true, 'Android is asking: tap Install. EPS Calc closes and opens again as the new version.')");
+            js("onUpdateDone(true, 'Android is asking: tap Install. AAES closes and opens again as the new version.')");
         } catch (Exception e) {
             js("onUpdateDone(false, " + JSONObject.quote("Could not open the installer: " + e.getMessage()) + ")");
         }
@@ -265,7 +265,7 @@ public class MainActivity extends Activity {
                 runOnUiThread(new Runnable() { public void run() {
                     if (canInstall()) { startInstaller(); return; }
                     installWaiting = true;              // first time: Android must allow installs from EPS Calc
-                    js("onUpdateProgress('Allow \"Install unknown apps\" for EPS Calc, then come back here.')");
+                    js("onUpdateProgress('Allow \"Install unknown apps\" for AAES, then come back here.')");
                     try {
                         startActivity(new Intent("android.settings.MANAGE_UNKNOWN_APP_SOURCES", Uri.parse("package:" + getPackageName())));
                     } catch (Exception e) {
@@ -273,6 +273,12 @@ public class MainActivity extends Activity {
                     }
                 }});
             }}).start();
+        }
+
+        @JavascriptInterface
+        public boolean isNight() {           // the phone's dark theme setting, for Appearance: Auto
+            int m = getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+            return m == android.content.res.Configuration.UI_MODE_NIGHT_YES;
         }
 
         @JavascriptInterface

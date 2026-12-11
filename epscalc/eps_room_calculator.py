@@ -26,7 +26,7 @@ MAX_BAY = 15.0                   # ft, columns along the length at most 15 ft ap
 MAX_SPAN = 35.0                  # ft, longest truss without any extra support: no columns inside the span
 EDGE_OFF = 0.5          # ft, edge purlin offset inward from the wall line: 6 in standard
 CUT_OVER_IN = 10        # in, a cut end roof sheet needs this much over the end column
-APP_VERSION = "24.0.9"  # x.y.z, the same as epscalc/__init__.py (tools/release.py changes both)
+APP_VERSION = "24.1.0"  # x.y.z, the same as epscalc/__init__.py (tools/release.py changes both)
 VERSION_TXT = re.sub(r"(\.0)+$", "", APP_VERSION)    # shown in the window title and on every PDF page: "24", "24.0.1"
 _HERE = os.path.dirname(os.path.abspath(__file__))
 # The user's files: in the laptop app folder's "data" folder (never replaced by an update); next to this file when it
@@ -844,6 +844,8 @@ def compute(p):
     for i_, w in enumerate(wins_l, 1):              # 6 in per joint, 3 in to each of the two pieces meeting there
         ch_add(win_name, "window frames", [w["w"] * 12 + 6] * 2 + [w["h"] * 12 + 6] * 2, f"window {i_}", "window frame")
     for i_, d in enumerate(doors_l, 1):             # leaf corners are jointed inwards: exact sizes
+        if d["type"] != "panel":                    # frame only / aluminium / PVC door: window channel on 3 sides
+            ch_add(win_name, "door frames", [d["h"] * 12 + 3] * 2 + [d["w"] * 12 + 6], f"door {i_}", "door frame")
         if d["type"] == "panel":
             ch_add(uname, "door leaf edges", [d["h"] * 12] * 2 * d["leaves"], f"door {i_}", "leaf sides")
             ch_add(uname, "door leaf edges", [d["w"] * 12 / d["leaves"]] * 2 * d["leaves"], f"door {i_}",
@@ -866,8 +868,9 @@ def compute(p):
             tot = sum(x * n_ for x, n_, _ in rows_)
             out.append((mat, rows_, tot / 12, sum(n_ for _, n_, _ in rows_)))
         return out
-    frame_each = [ceil_to(2 * d["h"] + d["w"] + 1.0, 10) for d in doors_l]   # 6 in x 2 joints
-    frame_total = sum(frame_each)
+    frame_each = [(i_, ceil_to(2 * d["h"] + d["w"] + 1.0, 10))   # bent frame: EPS panel doors only; 6 in x 2 joints
+                  for i_, d in enumerate(doors_l, 1) if d["type"] == "panel"]
+    frame_total = sum(f for _, f in frame_each)
 
     for i, w in enumerate(wins_l, 1):
         if w["wall"] in ("front", "back"):
@@ -1034,7 +1037,7 @@ def compute(p):
         R.append(("sub", f"{lab_} subtotal", f"{tot_ft:.1f} ft", f"{n_pcs} pcs"))
     R.append(("row", "Door frame (bent, 3 sides, 10 ft lengths)",
               f"{frame_total:g} running ft",
-              ", ".join(f"door {i + 1}: {f:g}" for i, f in enumerate(frame_each)) or "no doors"))
+              ", ".join(f"door {i}: {f:g}" for i, f in frame_each) or "no EPS panel doors"))
     R.append(("sec", "ROOF TRIM AND FASTENERS", "", f"screws, anchors and crest caps carry {m * 100:g}% extra"))
     R.append(("row", "Ridge caps", f"{ridge_caps}", "sheets / 2" if gable else "none on a single slope"))
     R.append(("row", "Crest caps", f"{crest}", f"{sheets} sheets x {4 if gable else 8} + {m * 100:g}%"))
@@ -1140,11 +1143,16 @@ def compute(p):
     if pc_web is None:
         add(f"Tube {tube_p}", "ft", "tube", "purlins", purlin_total)
     add(f"Tube {brace_t}", "ft", "tube", "truss braces", brace_total)
-    add("Door Frame (bent)", "ft", "exact", ", ".join(f"door {i + 1}: {f:g}" for i, f in enumerate(frame_each)), frame_total)
+    add("Door Frame (bent)", "ft", "exact", ", ".join(f"door {i}: {f:g}" for i, f in frame_each), frame_total)
     leaves = sum(d["leaves"] for d in doors_l if d["type"] == "panel")
     add("Door Accessories (per leaf)", "units", "exact",
         f"{leaves} leaves (" + ", ".join(f"door {i}: {d['leaves']}" for i, d in enumerate(doors_l, 1)
                                        if d["type"] == "panel") + ")", leaves)
+    for mk, lab in MAKES.items():                   # supplied windows and doors: one item each, per ft² of the opening
+        for kind_, lst in (("Window", wins_l), ("Door", doors_l)):
+            its = [(i, o) for i, o in enumerate(lst, 1) if o.get("make") == mk]
+            add(f"{lab} {kind_}", "ft²", "exact", ", ".join(f"{kind_.lower()} {i}: {fmt(o['w'])} x {fmt(o['h'])}" for i, o in its),
+                sum(o["w"] * o["h"] for _, o in its))
     add("Fabrication Charges", "ft²", "exact", f"floor {fmt(L)} x {fmt(S)}", L * S)
     add("Screws", "units", "exact", f"{8 + 2 * mid} per sheet + {m * 100:g}%", screws)
     add(f"End Channel {t:g} in", "ft", "exact", f"roof edge {perim:.1f} ft + 10%, 10 ft lengths", end_len * 10)
@@ -1308,6 +1316,9 @@ ARC = {("front", "start"): 0, ("front", "end"): 90,
        ("right", "start"): 90, ("right", "end"): 180}
 OPP = {"front": "back", "back": "front", "left": "right", "right": "left"}   # outward swing = mirror
 CLASH = "#d62728"                                    # door or window over a column
+MAKE_C = {"alu": "#6f7f8f", "pvc": "#2a9d8f"}         # supplied aluminium / PVC doors and windows on the drawings
+MAKE_TAG = {"alu": " Alu", "pvc": " PVC"}
+MAKE_FILL = {"alu": "#dde3ea", "pvc": "#d8f0ec"}
 
 
 def door_hinge(d, wall_len):
@@ -1534,9 +1545,9 @@ def draw_plan(cv, lay):
     for i, w in enumerate(lay["windows"], 1):
         x1, y1, x2, y2 = seg(w["wall"], w["pos"], w["pos"] + w["w"])
         bad = w.get("clash")
-        cv.create_line(x1, y1, x2, y2, fill=CLASH if bad else PAL["window"], width=max(th + 3, 5))
+        cv.create_line(x1, y1, x2, y2, fill=CLASH if bad else MAKE_C.get(w.get("make"), PAL["window"]), width=max(th + 3, 5))
         dx, dy = inward[w["wall"]]
-        cv.create_text((x1 + x2) / 2 + dx, (y1 + y2) / 2 + dy, text=f"W{i}" + (" over column" if bad else ""),
+        cv.create_text((x1 + x2) / 2 + dx, (y1 + y2) / 2 + dy, text=f"W{i}" + MAKE_TAG.get(w.get("make"), "") + (" over column" if bad else ""),
                        font=F_TXT_B, fill=CLASH if bad else "#1b6aa5")
         mark(cv, f"win:{i}", x1 - 6, y1 - 6, x2 + 6, y2 + 6)
 
@@ -1548,7 +1559,7 @@ def draw_plan(cv, lay):
             cv.create_line(x1, y1, x2, y2, fill=CLASH, width=3)
         lw = d["w"] / d["leaves"]
         wl = L if d["wall"] in ("front", "back") else S
-        for k in range(d["leaves"] if d["type"] == "panel" else 0):
+        for k in range(d["leaves"] if d["type"] != "frame" else 0):
             hinge = door_hinge(d, wl) if d["leaves"] == 1 else ("start" if k == 0 else "end")
             a = d["pos"] + k * lw
             b = a + lw
@@ -1564,16 +1575,16 @@ def draw_plan(cv, lay):
             e1 = (math.cos(ends[1]), -math.sin(ends[1]))
             dot0 = e0[0] * wdir[0] + e0[1] * wdir[1]
             ox_, oy_ = e1 if dot0 > 1e-6 else e0
-            col = CLASH if bad else PAL["door"]
+            col = CLASH if bad else MAKE_C.get(d.get("make"), PAL["door"])
             cv.create_line(hx, hy, hx + ox_ * r, hy + oy_ * r, fill=col, width=2)
             cv.create_arc(hx - r, hy - r, hx + r, hy + r, start=st,
                           extent=90, style=tk.ARC, outline=CLASH if bad else "#a8651a", dash=(3, 2))
         dx, dy = inward[d["wall"]]
         if d.get("opens") == "out":
             dx, dy = -dx, -dy
-        cv.create_text((x1 + x2) / 2 + dx * 2.2, (y1 + y2) / 2 + dy * 2.2, text=f"D{i}" + (" over column" if bad else ""),
+        cv.create_text((x1 + x2) / 2 + dx * 2.2, (y1 + y2) / 2 + dy * 2.2, text=f"D{i}" + MAKE_TAG.get(d.get("make"), "") + (" over column" if bad else ""),
                        font=F_TXT_B, fill=CLASH if bad else PAL["door"])
-        r_ = (d["w"] / max(d["leaves"], 1)) * sc if d["type"] == "panel" else 6
+        r_ = (d["w"] / max(d["leaves"], 1)) * sc if d["type"] != "frame" else 6
         sx, sy = (-dx, -dy) if d.get("opens") != "out" else (dx, dy)      # the side the leaves swing to
         mark(cv, f"door:{i}", min(x1, x2, x1 - sx / 14 * r_) - 6, min(y1, y2, y1 - sy / 14 * r_) - 6,
              max(x1, x2, x2 - sx / 14 * r_) + 6, max(y1, y2, y2 - sy / 14 * r_) + 6)
@@ -1818,6 +1829,11 @@ def _elev_one(cv, e, ox, base, sc, small):
                 for k in range(d["leaves"]):
                     a = x0 + k * lw
                     cv.create_rectangle(X(a), Y(0), X(a + lw), Y(h), fill=EL["leaf"], outline=EL["ch_o"], width=chp)
+            elif d.get("make"):                     # aluminium / PVC door: leaves drawn in its colour
+                lw = w / d["leaves"]
+                for k in range(d["leaves"]):
+                    a = x0 + k * lw
+                    cv.create_rectangle(X(a), Y(0), X(a + lw), Y(h), fill=MAKE_FILL[d["make"]], outline=MAKE_C[d["make"]], width=max(chp, 2))
             else:
                 cv.create_rectangle(X(x0), Y(0), X(x0 + w), Y(h), fill="white", outline="")
             fr = CLASH if d.get("clash") else EL["frame"]
@@ -1825,7 +1841,7 @@ def _elev_one(cv, e, ox, base, sc, small):
             cv.create_rectangle(X(x0) - fw, Y(0), X(x0), Y(h) - fw, fill=fr, outline="")
             cv.create_rectangle(X(x0 + w), Y(0), X(x0 + w) + fw, Y(h) - fw, fill=fr, outline="")
             cv.create_rectangle(X(x0) - fw, Y(h) - fw, X(x0 + w) + fw, Y(h), fill=fr, outline="")
-            dl = f"D{d.get('n', i)}" + (f"\n{fmt(d['w'])} x {fmt(d['h'])}" if w * sc >= 45 else "")
+            dl = f"D{d.get('n', i)}{MAKE_TAG.get(d.get('make'), '')}" + (f"\n{fmt(d['w'])} x {fmt(d['h'])}" if w * sc >= 45 else "")
             if d.get("clash"):
                 dl += "\nover column"
             cv.create_text(X(x0 + w / 2), Y(h * 0.5), text=dl, font=f_t, justify="center",
@@ -1834,9 +1850,9 @@ def _elev_one(cv, e, ox, base, sc, small):
         for i, w in enumerate(e["windows"], 1):
             x0, wi, hi, si = w["x"], w["wi"], w["hi"], w["si"]
             bad = w.get("clash")
-            cv.create_rectangle(X(x0), Y(si), X(x0 + wi), Y(si + hi), fill=EL["win"],
+            cv.create_rectangle(X(x0), Y(si), X(x0 + wi), Y(si + hi), fill=MAKE_FILL.get(w.get("make"), EL["win"]),
                                 outline=CLASH if bad else EL["frame"], width=max(chp, 3) if bad else chp)
-            wl = f"W{w.get('n', i)}" + (f"  {fmt(w['w'])} x {fmt(w['h'])}" if wi * sc >= 70 else "")
+            wl = f"W{w.get('n', i)}{MAKE_TAG.get(w.get('make'), '')}" + (f"  {fmt(w['w'])} x {fmt(w['h'])}" if wi * sc >= 70 else "")
             if bad:
                 wl += "\nover column"
             cv.create_text(X(x0 + wi / 2), Y(si + hi / 2), text=wl, font=f_t, justify="center",
@@ -2708,14 +2724,16 @@ def page_frame(pg, title, sub, n, total):
 WALL_TYPES = ["Panel wall", "Existing brick wall", "Open (no wall)"]
 TUBE_SIZES = ["3x1.5", "4x2", "4x1.5", "3x2"]
 PC_WEBS = ["3", "4", "5", "6"]                 # C channel purlin web sizes offered (any can be typed)
-DOOR_TYPES = ["Frame only", "1 leaf door", "2 leaf door"]
+DOOR_TYPES = ["Frame only", "1 leaf door", "2 leaf door", "Aluminium door", "PVC door"]
+WIN_TYPES = ["Window frame", "Aluminium window", "PVC window"]      # frame only = the customer's window or none
+MAKES = {"alu": "Aluminium", "pvc": "PVC"}                             # supplied doors / windows, priced per ft²
 HINGES = ["Auto", "Left", "Right"]
 SWINGS = ["Inside", "Outside"]
 DEF_DOORS = [("5.5", "7", "2 leaf door", "front", "19.75", "Auto", "Inside"),
              ("3", "7", "1 leaf door", "front", "6.5", "Auto", "Inside")]
-DEF_WINDOWS = [("4", "3", "back", "8", "3"), ("4", "3", "back", "20", "3")]
+DEF_WINDOWS = [("4", "3", "back", "8", "3", "Window frame"), ("4", "3", "back", "20", "3", "Window frame")]
 NEW_DOOR = ("3", "7", "1 leaf door", "front", "3", "Auto", "Inside")
-NEW_WINDOW = ("4", "3", "front", "3", "3")
+NEW_WINDOW = ("4", "3", "front", "3", "3", "Window frame")
 
 
 class Openings(ttk.Frame):
@@ -2741,7 +2759,7 @@ class Openings(ttk.Frame):
 
     def set_rows(self, vals, notify=True):
         pad = (lambda d: tuple(d) + ("Auto", "Inside")[len(d) - 5:] if len(d) < 7 else tuple(d)) if self.kind == "door" \
-            else (lambda d: tuple(d) + (("3",) if len(d) == 4 else ()))
+            else (lambda d: (tuple(d) + ("3", "Window frame")[len(d) - 4:]) if len(d) < 6 else tuple(d))
         self.rows = [self._mk(pad(d)) for d in vals]
         self.render()
         if notify:
@@ -2762,7 +2780,7 @@ class Openings(ttk.Frame):
             w.destroy()
         door = self.kind == "door"
         heads = (["W (ft)", "H (ft)", "Type", "Wall", "Centre from\nleft (ft)", "Hinge", "Opens"] if door
-                 else ["W (ft)", "H (ft)", "Wall", "Centre from\nleft (ft)", "Sill (ft)"])
+                 else ["W (ft)", "H (ft)", "Wall", "Centre from\nleft (ft)", "Sill (ft)", "Type"])
         for c, h in enumerate(heads):
             ttk.Label(self.body, text=h, foreground="#777", font=("Segoe UI", 8)).grid(row=0, column=c, sticky="w", padx=2)
         walls = ["front", "back", "left", "right"]
@@ -2777,6 +2795,8 @@ class Openings(ttk.Frame):
                     w = ttk.Combobox(self.body, textvariable=var, values=HINGES, state="readonly", width=6)
                 elif door and j == 6:
                     w = ttk.Combobox(self.body, textvariable=var, values=SWINGS, state="readonly", width=7)
+                elif not door and j == 5:
+                    w = ttk.Combobox(self.body, textvariable=var, values=WIN_TYPES, state="readonly", width=15)
                 else:
                     w = ttk.Entry(self.body, textvariable=var, width=6)
                     bind_nudge(w, var, "len")
@@ -2793,16 +2813,22 @@ class Openings(ttk.Frame):
                 w, h = parse_len(vals[0]), parse_len(vals[1])
                 if self.kind == "door":
                     typ, wall, c = vals[2], vals[3], parse_len(vals[4] or "0")
-                    leaves = {"Frame only": 0, "1 leaf door": 1, "2 leaf door": 2}[typ]
+                    make = {"Aluminium door": "alu", "PVC door": "pvc"}.get(typ)
+                    if make:                       # supplied door in the bent frame: drawn with 1 leaf up to 4 ft, else 2
+                        leaves, kind_ = (1 if w <= 4 else 2), make
+                    else:
+                        leaves = {"Frame only": 0, "1 leaf door": 1, "2 leaf door": 2}[typ]
+                        kind_ = "frame" if leaves == 0 else "panel"
                     hinge = (vals[5] if len(vals) > 5 else "Auto").lower()
                     opens = "out" if (len(vals) > 6 and vals[6] == "Outside") else "in"
-                    out.append(dict(w=w, h=h, type="frame" if leaves == 0 else "panel",
+                    out.append(dict(w=w, h=h, type=kind_, make=make,
                                     leaves=max(leaves, 1), wall=WALLS[wall], c=c, pos=c - w / 2,
                                     hinge=hinge, opens=opens))
                 else:
                     sill = parse_len(vals[4]) if len(vals) > 4 and vals[4] else 3.0
                     c = parse_len(vals[3] or "0")
-                    out.append(dict(w=w, h=h, wall=WALLS[vals[2]], c=c, pos=c - w / 2, sill=sill))
+                    make = {"Aluminium window": "alu", "PVC window": "pvc"}.get(vals[5] if len(vals) > 5 else "")
+                    out.append(dict(w=w, h=h, wall=WALLS[vals[2]], c=c, pos=c - w / 2, sill=sill, make=make))
             except ValueError as e:
                 raise ValueError(f"{name}: {e}")
         return out
@@ -3319,6 +3345,16 @@ class QuoteTab(ttk.Frame):
         self.miss.set(f"No rate yet for {len(miss)} item(s), counted as 0: " + ", ".join(miss) if miss else "")
 
 
+def spec_off(key, lay):
+    """The saved spec text does not fit this job: doors without an EPS panel door (the spec is the bent frame),
+    windows that are all supplied aluminium / PVC (no frame is mentioned then)."""
+    if key == "doors":
+        return not any(d["type"] == "panel" for d in lay["doors"])
+    if key == "windows":
+        return all(w.get("make") for w in lay["windows"])
+    return False
+
+
 def room_points(p, lay):
     """What the app works out for each point of the quotation: [(key, text)]; points with nothing are left out."""
     out = []
@@ -3345,7 +3381,8 @@ def room_points(p, lay):
                     ", ".join(fmt(x) for x in lay["parts"]) + " from the left"))
     ds = {}
     for d in lay["doors"]:
-        kind = ("two-leaf" if d["leaves"] == 2 else "single leaf") if d["type"] == "panel" else "opening with frame only"
+        kind = (("two-leaf" if d["leaves"] == 2 else "single leaf") if d["type"] == "panel" else
+                {"alu": "aluminium door", "pvc": "PVC door"}[d["make"]] if d.get("make") else "opening with C channel frame")
         key = f"{fmt(d['w'])} x {fmt(d['h'])} {kind}"
         ds[key] = ds.get(key, 0) + 1
     if ds:
@@ -3353,7 +3390,7 @@ def room_points(p, lay):
                     + (", EPS panel doors" if any(d["type"] == "panel" for d in lay["doors"]) else "")))
     ws = {}
     for w in lay["windows"]:
-        key = f"{fmt(w['w'])} x {fmt(w['h'])}"
+        key = f"{fmt(w['w'])} x {fmt(w['h'])} " + ({"alu": "aluminium window", "pvc": "PVC window"}.get(w.get("make")) or "window frame")
         ws[key] = ws.get(key, 0) + 1
     if ws:
         out.append(("windows", ", ".join(f"{n_} no{'s' if n_ > 1 else ''}. {k}" for k, n_ in ws.items())))
@@ -3453,17 +3490,19 @@ class PdfOptions(tk.Toplevel):
         ttk.Label(q, text="Spec (saved)", foreground="#777").grid(row=qr, column=2, columnspan=2, sticky="w")
         qr += 1
         self.points, self.pw = [], {}
+        self.spec_off = set(d.get("spec_off", ()))       # spec text kept but not printed for these points
         auto = dict(d["points"])
         for key, lab in QUOTE_POINTS:
             if key not in auto:
                 continue
             on = tk.BooleanVar(value=True)
             av, sv = SV(value=auto[key]), SV(value=cfg["spec"].get(key, ""))
+            off_ = key in d.get("spec_off", ())
             w1 = ttk.Checkbutton(q, text=lab, variable=on)
             w1.grid(row=qr, column=0, sticky="w")
             w2 = tk.Entry(q, textvariable=av, width=38)
             w2.grid(row=qr, column=1, sticky="w", pady=1, padx=2)
-            w3 = tk.Entry(q, textvariable=sv, width=34, bg="#fff4c2")
+            w3 = tk.Entry(q, textvariable=sv, width=34, bg="#fff4c2", state="disabled" if off_ else "normal")
             w3.grid(row=qr, column=2, columnspan=2, sticky="w", padx=2)
             self.pw[key] = [w1, w2, w3]
             self.points.append((key, lab, on, av, sv))
@@ -3579,7 +3618,7 @@ class PdfOptions(tk.Toplevel):
         points = []
         for key, lab, on, av, sv in self.points:
             if on.get() and room_line:
-                txt = ", ".join(x for x in (av.get().strip(), sv.get().strip()) if x)
+                txt = ", ".join(x for x in (av.get().strip(), "" if key in self.spec_off else sv.get().strip()) if x)
                 if txt:
                     points.append((lab, txt))
         terms = [ln.strip() for ln in notes.splitlines() if ln.strip()]
@@ -4589,6 +4628,7 @@ class App(tk.Tk):
         defaults = dict(self.pdf_last)
         defaults["heading"] = f"EPS Panel Room {fmt(lay['L'])} x {fmt(lay['S'])}, {'gable' if p['gable'] else 'single slope'} roof"
         defaults["points"] = room_points(p, dict(lay, gutter=p["gutter"], area_mode=mode))
+        defaults["spec_off"] = [k for k, _ in defaults["points"] if spec_off(k, lay)]
         defaults["area_mode"] = mode
         dlg = PdfOptions(self, self.quote.result.get("rate", 0), area, defaults)
         dlg.grab_set()

@@ -21,7 +21,7 @@ const LS = DESK ? {
     const url = `/api/data/${k}?n=${++this.n}`;
     fetch(url, { method: "POST", body: v, keepalive: v.length < 60000 })
       .then(r => { if (!r.ok) r.text().then(t => toast(t, 5000)); })
-      .catch(() => { if (!navigator.sendBeacon(url, v)) toast("Could not save: is EPS Calc still running?", 5000); });
+      .catch(() => { if (!navigator.sendBeacon(url, v)) toast("Could not save: is AAES still running?", 5000); });
   },
 } : localStorage;
 const UPDATE_URL = "https://github.com/muffifr/eps-calc/releases/latest/download/version.json";
@@ -34,8 +34,8 @@ function deskApi() {                 // the same calls as phone_api in Pyodide, 
   const call = (fn, a) => {
     const x = new XMLHttpRequest();
     x.open("POST", "/api/call/" + fn, false);
-    try { x.send(JSON.stringify(a)); } catch (e) { throw new Error("\nEPS Calc has stopped. Close this window and open EPS Calc again."); }
-    if (x.status !== 200) throw new Error("\n" + (x.responseText || "EPS Calc has stopped. Close this window and open EPS Calc again."));
+    try { x.send(JSON.stringify(a)); } catch (e) { throw new Error("\nAAES has stopped. Close this window and open AAES (EPS Calc.pyw) again."); }
+    if (x.status !== 200) throw new Error("\n" + (x.responseText || "AAES has stopped. Close this window and open AAES (EPS Calc.pyw) again."));
     return JSON.parse(x.responseText);
   };
   return new Proxy({}, { get: (_, fn) => (...a) => call(fn, a) });
@@ -107,6 +107,7 @@ function opened() {
   if (!S || !S.fields) S = sample();
   try { SET = { ...SET, ...JSON.parse(LS.getItem("eps_settings") || "{}") }; } catch (e) { /* defaults */ }
   if (!SET.update_url) SET.update_url = UPDATE_URL;
+  applyTheme();
   try { SYNC = { ...SYNC, ...JSON.parse(LS.getItem("eps_sync") || "{}") }; } catch (e) { /* defaults */ }
   if (!SYNC.device) SYNC.device = DESK ? "Laptop" : "Phone";
   fixS();
@@ -116,7 +117,21 @@ function opened() {
   if (SET.check_on_start && (DESK || (A && A.checkUpdate))) setTimeout(() => checkUpdate(true), 1500);
   if (syncOn()) setTimeout(() => { pricesPull(false); invPush(); }, 800);
 }
+const DISCLAIMER = "<b>Please note:</b> this tool only works out what the user has entered. It is not certified by an engineer for structural strength. " +
+  "Following the proposed drawings is at the user's discretion.";
 function saveSet() { LS.setItem("eps_settings", JSON.stringify(SET)); }
+/* Appearance: Auto follows the phone / Windows dark setting; drawings and PDFs stay white */
+function sysDark() {
+  try { if (!DESK && A && A.isNight) return !!A.isNight(); } catch (e) { /* older app */ }
+  return !!(window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches);
+}
+function applyTheme() {
+  const t = SET.theme || "Auto", dark = t === "Dark" || (t === "Auto" && sysDark());
+  document.documentElement.classList.toggle("dark", dark);
+  const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = dark ? "#123f5c" : "#1b5e86";
+}
+if (window.matchMedia) matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => applyTheme());
+document.addEventListener("visibilitychange", () => { if (!document.hidden) applyTheme(); });
 async function startDesk() {
   $("#splashMsg").textContent = "Loading the room calculator…";
   try {
@@ -129,7 +144,7 @@ async function startDesk() {
       "</small><br><br>Close this window and double-click <b>EPS Calc</b> again.";
     return;
   }
-  document.title = "EPS Calc " + D.version;
+  document.title = "AAES " + D.version;
   opened();
   try { START_PID = (await (await fetch("/api/ping", { cache: "no-store" })).json()).pid; } catch (e) { /* later */ }
   heartbeat();
@@ -439,9 +454,10 @@ function drawOpenings() {
     <div class="row3">${mini("W (ft)", inp("doors", i, 0))}${mini("H (ft)", inp("doors", i, 1))}${mini("Type", sel("doors", i, 2, D.door_types), "span2")}
     ${mini("Wall", sel("doors", i, 3, walls))}${mini("Centre from left (ft)", inp("doors", i, 4))}${mini("Hinge", sel("doors", i, 5, D.hinges))}
     ${mini("Opens", sel("doors", i, 6, D.swings))}</div></div>`).join("") || `<div class="hint">No doors.</div>`;
+  S.windows.forEach(w => { while (w.length < 6) w.push(w.length === 4 ? "3" : "Window frame"); });  // older saves
   $("#wins").innerHTML = S.windows.map((w, i) => `<div class="oc"><div class="h">Window ${i + 1}<button class="x" data-del="windows" data-i="${i}">✕</button></div>
     <div class="row3">${mini("W (ft)", inp("windows", i, 0))}${mini("H (ft)", inp("windows", i, 1))}${mini("Wall", sel("windows", i, 2, walls))}
-    ${mini("Centre from left (ft)", inp("windows", i, 3))}${mini("Sill (ft)", inp("windows", i, 4))}</div></div>`).join("") || `<div class="hint">No windows.</div>`;
+    ${mini("Centre from left (ft)", inp("windows", i, 3))}${mini("Sill (ft)", inp("windows", i, 4))}${mini("Type", sel("windows", i, 5, D.win_types || ["Window frame"]), "span2")}</div></div>`).join("") || `<div class="hint">No windows.</div>`;
   document.querySelectorAll("[data-o]").forEach(el => el.addEventListener(el.tagName === "SELECT" ? "change" : "input", () => {
     S[el.dataset.o][+el.dataset.i][+el.dataset.j] = el.value; recalcSoon();
   }));
@@ -452,7 +468,7 @@ function drawOpenings() {
 
 /* ---------- calculating ---------- */
 let calcT;
-function recalcSoon() { clearTimeout(calcT); calcT = setTimeout(recalc, 300); }
+function recalcSoon() { clearTimeout(calcT); calcT = setTimeout(() => { calcT = null; recalc(); }, 300); }
 function recalc() {
   R = JSON.parse(API.calc(JSON.stringify({ fields: S.fields, doors: S.doors, windows: S.windows, area_mode: store.quote_cfg.area_mode })));
   $("#ridgeHint").textContent = R.ok ? R.hint : "";
@@ -612,8 +628,8 @@ function drawPdf() {
   <div class="card"><h3>This job</h3>${jf("to", "To")}${jf("att", "Att")}${jf("project", "Project")}${jf("date", "Date", today)}
     ${room ? `<div class="rpart2">${jf("heading", "Line 1 heading", R.heading)}${jf("sub", "Line 1 sub-line")}</div>` : ""}</div>
   ${room ? `<div class="card rpart2"><h3>Room points</h3><div class="hint">Untick to leave a point out. White = worked out for this job; yellow = your spec (saved).</div>
-    ${R.points.map(([k, lab, txt]) => `<div class="pt"><label class="chk"><input type="checkbox" data-pon="${k}" ${P.off[k] ? "" : "checked"}>${esc(lab)}</label>
-      <textarea rows="2" data-auto="${k}">${esc(txt)}</textarea><textarea class="y" rows="2" data-spec="${k}" placeholder="spec (saved)">${esc(cfg.spec[k] || "")}</textarea></div>`).join("")}</div>` : ""}
+    ${R.points.map(([k, lab, txt, soff]) => `<div class="pt"><label class="chk"><input type="checkbox" data-pon="${k}" ${P.off[k] ? "" : "checked"}>${esc(lab)}</label>
+      <textarea rows="2" data-auto="${k}">${esc(txt)}</textarea><textarea class="y" rows="2" data-spec="${k}" placeholder="spec (saved)"${soff ? " disabled" : ""}>${esc(cfg.spec[k] || "")}</textarea>${soff ? `<div class="hint">Spec not used for this job (${k === "doors" ? "no EPS panel door" : "the windows are supplied"}).</div>` : ""}</div>`).join("")}</div>` : ""}
   <div class="card"><h3>Extra priced lines (this job)</h3><div class="hint">Blank sqft = lump sum.</div>
     ${P.extra.map((x, i) => `<div class="oc xl"><div class="h">Line ${i + 1}<span class="hb">${moveBtns("xmv", i, P.extra.length)}<button class="x" data-xdel="${i}">✕</button></span></div><div class="mini"><label>Description</label><input data-x="${i}" data-j="0" value="${esc(x[0])}"></div>
       <div class="row2" style="margin-top:4px"><div class="mini"><label>Sqft</label><input data-x="${i}" data-j="1" inputmode="decimal" value="${esc(x[1])}"></div>
@@ -660,7 +676,7 @@ function est() {
 }
 function makePdf(share) {
   const P = S.pdf, cfg = store.quote_cfg, room = !!(R && R.ok);
-  const pts = room ? R.points.map(([k, lab]) => [k, lab, !P.off[k], $(`[data-auto="${k}"]`).value, cfg.spec[k] || ""]) : [];
+  const pts = room ? R.points.map(([k, lab, , soff]) => [k, lab, !P.off[k], $(`[data-auto="${k}"]`).value, soff ? "" : cfg.spec[k] || ""]) : [];
   const name = (P.to.trim() ? P.to.trim().replace(/[\\/:*?"<>|]/g, "") + " - " : "") + (room ? R.name : "Quotation") + ".pdf";
   sendFile(name, "application/pdf", () => {
     let b64;
@@ -755,6 +771,9 @@ function menu() {
     <div class="btns" style="margin-bottom:12px"><button class="btn" id="openInv">Make an invoice…</button></div></div>
     <div class="phoneonly"><h3 style="margin:0 0 8px">Updates</h3>
     <div class="btns" style="margin-bottom:12px"><button class="btn alt" id="openUpd">Check for updates…</button></div></div>
+    <h3 style="margin:0 0 8px">Appearance</h3>
+    <div class="btns" style="margin-bottom:4px">${["Auto", "Light", "Dark"].map(t => `<button class="btn ${(SET.theme || "Auto") === t ? "" : "alt"}" data-theme="${t}">${t}</button>`).join("")}</div>
+    <div class="hint" style="margin-bottom:12px">Auto follows the ${DESK ? "Windows" : "phone"} dark mode setting. Drawings and PDFs stay white.</div>
     <h3 style="margin:0 0 8px">Jobs</h3>
     <div class="btns" style="margin-bottom:6px"><button class="btn" id="saveJob">Save this job</button><button class="btn alt" id="newJob">New job</button></div>
     <div class="card" id="jobList"><div class="job"><div><b>Sample room</b><small>built in: 12 x 34 ft gable, 2 doors, 2 windows</small></div>
@@ -766,8 +785,14 @@ function menu() {
       Restore also takes the laptop's <b>eps_rates.json</b>.</div>
     <div class="btns"><button class="btn alt" id="bkSave">Save backup</button><button class="btn alt phoneonly" id="bkShare">Share backup</button>
       <button class="btn alt" id="bkRestore">Restore…</button></div>
-    <div class="hint" style="margin-top:14px">EPS Calc ${esc(D.version)} · same calculation as the laptop program, version ${esc(D.version)}.</div>`);
+    <div class="disc">${DISCLAIMER}</div>
+    <div class="hint" style="margin-top:14px">AAES ${esc(D.version)} · same calculation as the laptop program, version ${esc(D.version)}.</div>
+    <div class="credit">Developed by Huzaifa Ali Abbas</div>`);
   $("#openUpd").onclick = () => updatesView(null);
+  document.querySelectorAll("[data-theme]").forEach(b => b.onclick = () => {
+    SET.theme = b.dataset.theme; saveSet(); applyTheme();
+    document.querySelectorAll("[data-theme]").forEach(x => x.classList.toggle("alt", x !== b));
+  });
   $("#openInv").onclick = () => { if (DESK) { closeSheet(); showTab("inv"); } else invoiceSheet(); };
   $("#saveJob").onclick = () => {
     const def = (S.pdf.to.trim() ? S.pdf.to.trim() + " - " : "") + (R.ok ? R.name.replace("EPS room ", "") : "room");
@@ -796,7 +821,7 @@ function menu() {
     ask("Delete job", `<p>Delete <b>${esc(j.name)}</b>?</p>`, "Delete", () => { jobs.splice(jobs.indexOf(j), 1); persist(); setTimeout(menu, 50); return true; });
   });
   const backup = () => utf8b64(JSON.stringify({ ...store, jobs, inv_log: invLog() }, null, 1));
-  const bname = () => { const t = new Date(); return `EPS Calc backup ${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}.json`; };
+  const bname = () => { const t = new Date(); return `AAES backup ${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}.json`; };
   $("#bkSave").onclick = () => sendFile(bname(), "application/json", backup(), false);
   $("#bkShare").onclick = () => sendFile(bname(), "application/json", backup(), true);
   $("#bkRestore").onclick = () => { closeSheet(); if (A) A.pickFile(); else $("#filePick").click(); };
@@ -1086,13 +1111,13 @@ function updatesView(host) {
         ${UPD.notes ? `<div class="notes" style="margin:8px 0 0;white-space:pre-wrap">${esc(UPD.notes)}</div>` : ""}
         <div class="btns"><button class="btn" id="updGo">${DESK ? "Install now" : "Download and install"}</button></div>
         <div class="hint" style="margin-top:6px">${DESK ? "Your rates, jobs and invoices are not touched. The program restarts by itself; the old version is kept as a backup below."
-          : "Android then asks: Do you want to update this app? Tap Install. Your rates and jobs stay. The first time, Android may ask you to allow installs from EPS Calc."}</div></div>`
+          : "Android then asks: Do you want to update this app? Tap Install. Your rates and jobs stay. The first time, Android may ask you to allow installs from AAES."}</div></div>`
     : `<div class="upok">You have the newest version (${esc(cur)}).</div>`;
   put(`<h3 style="margin:0 0 6px">Updates</h3>
-    <div class="card"><div class="q b"><span>This is EPS Calc</span><span>version ${esc(cur)}</span></div>
+    <div class="card"><div class="q b"><span>This is AAES</span><span>version ${esc(cur)}</span></div>
       <div class="btns"><button class="btn" id="updCheck">Check for updates</button></div>
       <div id="updMsg" class="hint" style="margin-top:6px"></div>${res}
-      <label class="chk"><input type="checkbox" id="updAuto" ${SET.check_on_start ? "checked" : ""}>Check for updates when EPS Calc opens</label></div>
+      <label class="chk"><input type="checkbox" id="updAuto" ${SET.check_on_start ? "checked" : ""}>Check for updates when AAES opens</label></div>
     ${DESK ? `<div class="card"><h3>Update from a file</h3><div class="hint">For an update zip you were sent (no internet needed).</div>
       <div class="btns"><button class="btn alt" id="updFile" style="flex:none">Update from a file…</button></div>
       <input type="file" id="updPick" accept=".zip,application/zip" class="hide"></div>
@@ -1154,7 +1179,7 @@ function checkUpdate(quiet, host) {
   };
   if (DESK) {
     fetch("/api/update/check", { method: "POST", body: JSON.stringify({ url: SET.update_url }) }).then(r => r.json())
-      .then(r => done(r.ok ? r : { error: r.error })).catch(e => done({ error: "EPS Calc could not be reached." }));
+      .then(r => done(r.ok ? r : { error: r.error })).catch(e => done({ error: "AAES could not be reached." }));
   } else if (A && A.checkUpdate) {
     window.onUpdateInfo = txt => {
       let j; try { j = JSON.parse(txt); } catch (e) { j = { error: "The update information could not be read." }; }
@@ -1164,7 +1189,7 @@ function checkUpdate(quiet, host) {
       done({ available: newer(latest, D.version_full), latest, current: D.version_full, notes: j.notes || "", apk: j.apk, apk_sha256: j.apk_sha256 || "" });
     };
     A.checkUpdate(SET.update_url);
-  } else done({ error: "This copy of EPS Calc cannot update itself." });
+  } else done({ error: "This copy of AAES cannot update itself." });
 }
 function updPost(action, body, host) {
   updMsg(action === "rollback" ? "Restoring…" : "Downloading and installing… please wait.");
@@ -1172,10 +1197,10 @@ function updPost(action, body, host) {
   fetch("/api/update/" + action, { method: "POST", body: JSON.stringify(body) }).then(r => r.json()).then(r => {
     if (!r.ok) { UPD = { error: r.error }; updatesView(host); toast(r.error, 6000); return; }
     sheet(`<h3 style="margin:0 0 8px">${action === "rollback" ? "Restoring" : "Updating"} to version ${esc(r.version)}</h3>
-      <p>EPS Calc is restarting. This window reloads by itself in a few seconds.</p>${r.note ? `<p class="miss">${esc(r.note)}</p>` : ""}`);
+      <p>AAES is restarting. This window reloads by itself in a few seconds.</p>${r.note ? `<p class="miss">${esc(r.note)}</p>` : ""}`);
     persist();
     waitRestart(old);
-  }).catch(() => toast("EPS Calc could not be reached.", 5000));
+  }).catch(() => toast("AAES could not be reached.", 5000));
 }
 async function waitRestart(oldVersion) {           // from the kit: wait for the new program, then reload
   await new Promise(r => setTimeout(r, 2500));
@@ -1187,7 +1212,7 @@ async function waitRestart(oldVersion) {           // from the kit: wait for the
   location.reload();
 }
 function installUpdate(host) {
-  if (DESK) return ask("Install update", `<p>Install version <b>${esc(UPD.latest)}</b> now? EPS Calc restarts by itself.
+  if (DESK) return ask("Install update", `<p>Install version <b>${esc(UPD.latest)}</b> now? AAES restarts by itself.
     Your rates, jobs and invoices are not touched.</p>`, "Install", () => updPost("install", {}, host));
   persist();
   window.onUpdateProgress = t => updMsg(t);
@@ -1197,20 +1222,22 @@ function installUpdate(host) {
 }
 
 /* ---------- laptop only: undo / redo, arrow keys in the boxes, keys for the drawings ---------- */
-let hist = [], histI = -1, histOff = false;
+let hist = [], histI = -1, histOff = false, histMerge = false;   // histMerge: tidy formatting joins the last undo step
 function snap() { return JSON.stringify([S.fields, S.doors, S.windows]); }
 function record() {
-  if (!DESK || histOff) return;
+  if (histOff) return;
   const s = snap();
   if (histI >= 0 && hist[histI] === s) return;
+  if (histMerge && histI > 0) { histMerge = false; hist.splice(histI + 1); hist[histI] = s; undoState(); return; }
+  histMerge = false;
   hist.splice(histI + 1); hist.push(s);
   if (hist.length > 200) hist.shift();
   histI = hist.length - 1;
   undoState();
 }
 function undoState() {
-  const u = $("#hUndo"), r = $("#hRedo");
-  if (u) u.disabled = histI <= 0; if (r) r.disabled = histI >= hist.length - 1;
+  const u = $("#hUndo"), r = $("#hRedo"), pu = $("#pUndo");
+  if (u) u.disabled = histI <= 0; if (r) r.disabled = histI >= hist.length - 1; if (pu) pu.disabled = histI <= 0;
 }
 function stepHist(k) {
   if (calcT) { clearTimeout(calcT); calcT = null; recalc(); }      // settle typing in progress first
@@ -1246,6 +1273,7 @@ function nudgeKey(e) {
   el.dispatchEvent(new Event("input"));
 }
 $("#updBtn").onclick = () => DESK ? showTab("upd") : updatesView(null);
+$("#pUndo").onclick = () => { if (histI > 0) { stepHist(-1); toast("Undone", 1200); } };
 if (DESK) {
   $("#hUndo").onclick = () => stepHist(-1);
   $("#hRedo").onclick = () => stepHist(1);
@@ -1383,7 +1411,8 @@ function tidyBox(txt, kind) {             // -> the tidy text, or null to leave 
 document.addEventListener("focusout", e => {
   const el = e.target, kind = boxKind(el); if (!kind) return;
   const v = tidyBox(el.value, kind);
-  if (v !== null && v !== el.value) { el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); }
+  if (v !== null && v !== el.value) { if (calcT) { clearTimeout(calcT); calcT = null; recalc(); }   // typed value is its own undo step first
+    el.value = v; histMerge = !!el.closest("#tab-room"); el.dispatchEvent(new Event("input", { bubbles: true })); }
 }, true);
 
 /* ---------- online sync through a private GitHub repo: price list and invoice numbers ----------
@@ -1452,7 +1481,7 @@ async function pricesPush(force) {
       toast("Someone uploaded at the same moment: try again.", 4000); return;
     }
     SYNC.prices_at = at; SYNC.prices_by = SYNC.device; SYNC.prices_dirty = false; saveSync();
-    recost(true); toast("Prices uploaded. Other devices get them when they open EPS Calc.", 4000);
+    recost(true); toast("Prices uploaded. Other devices get them when they open AAES.", 4000);
   } catch (e) { toast(offline(e) ? "No internet: prices are saved on this device; upload again when online." : "Not uploaded: " + e.message, 6000); }
 }
 function lockBar() {                               // only with sync on: where the prices came from, and the upload button

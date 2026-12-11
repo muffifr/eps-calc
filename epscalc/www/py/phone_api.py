@@ -51,7 +51,7 @@ def defaults():
              margin="5%", spare="1")
     return json.dumps(dict(fields=f, doors=[list(d) for d in E.DEF_DOORS], windows=[list(w) for w in E.DEF_WINDOWS],
                            new_door=list(E.NEW_DOOR), new_window=list(E.NEW_WINDOW), wall_types=E.WALL_TYPES,
-                           tube_sizes=E.TUBE_SIZES, door_types=E.DOOR_TYPES, hinges=E.HINGES, swings=E.SWINGS,
+                           tube_sizes=E.TUBE_SIZES, door_types=E.DOOR_TYPES, win_types=E.WIN_TYPES, hinges=E.HINGES, swings=E.SWINGS,
                            quote_cfg=E.QUOTE_CFG, quote_points=E.QUOTE_POINTS, version=E.VERSION_TXT, version_full=E.APP_VERSION,
                            margin=E.QUOTE_MARGIN, round_to=E.QUOTE_ROUND, kg_rate=E.PIPE_RATE_KG,
                            ss_types=E.SS_TRUSS_TYPES, pc_webs=E.PC_WEBS, area_modes=E.AREA_MODES))
@@ -94,7 +94,7 @@ def calc(js):
     mode = d.get("area_mode", "floor")
     heading = f"EPS Panel Room {E.fmt(lay['L'])} x {E.fmt(lay['S'])}, {'gable' if p['gable'] else 'single slope'} roof"
     pts = dict(E.room_points(p, dict(lay, gutter=p["gutter"], area_mode=mode)))
-    points = [[k, lab, pts[k]] for k, lab in E.QUOTE_POINTS if k in pts]
+    points = [[k, lab, pts[k], E.spec_off(k, lay)] for k, lab in E.QUOTE_POINTS if k in pts]
     return json.dumps(dict(ok=True, rows=rows, notes=notes, hint=hint, thint=thint,
                            items=[list(x) for x in res["csv"]], area=area, L=lay["L"], S=lay["S"],
                            heading=heading, points=points, ridge_auto=room.ridge_auto,
