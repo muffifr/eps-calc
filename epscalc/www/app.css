@@ -324,3 +324,25 @@ html.dark .cmini, html.dark .desk #mpic { border-color: #2c3641; }
 #pUndo:disabled { opacity: .35; }
 html.dark #splash .firm { color: #dde5ee; }
 html.dark .disc { background: #2f2a14; border-color: #6b5a25; color: #f0d58a; }
+
+/* ---------- 24.2.0: quotation type, price recall, keyboard bar ---------- */
+.seg { display: flex; gap: 6px; margin-bottom: 6px; }
+.seg button { flex: 1; font: inherit; font-size: 13.5px; font-weight: 600; border: 1px solid #c3cfdb; background: #fff; color: #1b5e86; border-radius: 10px; padding: 9px 4px; }
+.seg button.on { background: #1b5e86; color: #fff; border-color: #1b5e86; }
+.qoff { opacity: .45; }
+.q.qoff span:last-child { font-style: italic; font-weight: 400; }
+html.dark .seg button { background: #10151b; border-color: #3a4652; color: #a9d3f0; }
+html.dark .seg button.on { background: #1b5e86; color: #fff; }
+.rcl { border: 0; background: #fff1d6; color: #9a5b00; border-radius: 8px; min-width: 34px; height: 34px; font-size: 18px; font-weight: 700; padding: 0 6px; flex: none; }
+html.dark .rcl { background: #3a2f14; color: #f0c56a; }
+#kbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; display: flex; gap: 4px; align-items: center; padding: 5px 6px;
+  background: #dfe6ee; border-top: 1px solid #c3cfdb; }
+#kbar button { flex: 1; min-width: 0; height: 40px; border: 0; border-radius: 8px; background: #fff; color: #1d2733; font: inherit; font-size: 19px; font-weight: 600; padding: 0; }
+#kbar [data-kb="up"], #kbar [data-kb="dn"] { background: #1b5e86; color: #fff; font-size: 15px; }
+#kbar .kok { background: #2e7d32; color: #fff; }
+#kbar .kgap { width: 4px; flex: none; }
+#kbar:not(.ft) .kft { display: none; }
+html.dark #kbar { background: #1a2129; border-color: #2c3641; }
+html.dark #kbar button { background: #2a333d; color: #e6edf4; }
+html.dark #kbar [data-kb="up"], html.dark #kbar [data-kb="dn"] { background: #1b5e86; color: #fff; }
+html.dark #kbar .kok { background: #2e7d32; }

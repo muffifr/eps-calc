@@ -26,7 +26,7 @@ MAX_BAY = 15.0                   # ft, columns along the length at most 15 ft ap
 MAX_SPAN = 35.0                  # ft, longest truss without any extra support: no columns inside the span
 EDGE_OFF = 0.5          # ft, edge purlin offset inward from the wall line: 6 in standard
 CUT_OVER_IN = 10        # in, a cut end roof sheet needs this much over the end column
-APP_VERSION = "24.1.1"  # x.y.z, the same as epscalc/__init__.py (tools/release.py changes both)
+APP_VERSION = "24.2.0"  # x.y.z, the same as epscalc/__init__.py (tools/release.py changes both)
 VERSION_TXT = re.sub(r"(\.0)+$", "", APP_VERSION)    # shown in the window title and on every PDF page: "24", "24.0.1"
 _HERE = os.path.dirname(os.path.abspath(__file__))
 # The user's files: in the laptop app folder's "data" folder (never replaced by an update); next to this file when it

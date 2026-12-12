@@ -119,6 +119,7 @@ function opened() {
 }
 const DISCLAIMER = "<b>Please note:</b> this tool only works out what the user has entered. It is not certified by an engineer for structural strength. " +
   "Following the proposed drawings is at the user's discretion.";
+window.addEventListener("load", () => kbarInit());
 function saveSet() { LS.setItem("eps_settings", JSON.stringify(SET)); }
 /* Appearance: Auto follows the phone / Windows dark setting; drawings and PDFs stay white */
 function sysDark() {
@@ -190,6 +191,14 @@ function fCombo(key, label, opts, mode, ph) {   // drop-down list with "Other (t
     <div class="f${other ? "" : " hide"}" id="o-${key}"><label>Your own</label><input data-k="${key}" inputmode="${mode}"
     autocomplete="off" placeholder="${ph}" value="${esc(other ? v : "")}"></div>`;
 }
+function fMm(key, label, hint = "") {           // pipe wall thickness: 1, 1.5, 2 mm or your own
+  const v = String(S.fields[key] ?? "").trim(), n = parseFloat(v), std = [1, 1.5, 2], other = !(std.includes(n) && /^[\d.]+\s*(mm)?$/.test(v));
+  return `<div class="f"><label for="f-${key}">${label}</label><select id="f-${key}" data-combo="${key}">${
+    std.map(x => `<option value="${x}"${!other && x === n ? " selected" : ""}>${x} mm</option>`).join("")}
+    <option value="__other"${other ? " selected" : ""}>Other…</option></select></div>
+    <div class="f${other ? "" : " hide"}" id="o-${key}"><label>Your own (mm)</label><input data-k="${key}" inputmode="decimal"
+    autocomplete="off" placeholder="e.g. 1.2" value="${esc(other ? v : "")}"></div>` + (hint ? `<div class="hint" id="h-${key}">${hint}</div>` : "");
+}
 function fSel(key, label, opts) {
   return `<div class="f"><label for="f-${key}">${label}</label><select id="f-${key}" data-k="${key}">${
     opts.map(o => `<option${o === S.fields[key] ? " selected" : ""}>${esc(o)}</option>`).join("")}</select></div>`;
@@ -224,9 +233,9 @@ function buildRoom() {
     ${fCombo("purlin_tube", "Purlin tube (deep x wide, in)", D.tube_sizes, LEN, "e.g. 4x2")}
     ${fCombo("purlin_ch", "Purlin C channel web (in)", D.pc_webs || ["3", "4", "5", "6"], NUM, "e.g. 8")}<div class="hint">C channel purlin: lips 0.5, flanges 2, web as chosen (3 in = 0.5+2+3+2+0.5 in). Priced as the wall C channel of that size. Tube wall (mm) is for tube purlins only.</div>
     ${fIn("joint", "Truss joint at column (in)", NUM, "Gable and triangle trusses: the top tube's lowest inches merged into the bottom tube at the column. 0 = sits on it. Blank = 1.")}
-    ${fIn("col_mm", "Column pipe wall (mm)", NUM)}
-    ${fIn("purlin_mm", "Purlin tube wall (mm)", NUM)}
-    ${fIn("brace_mm", "Brace tube wall (mm)", NUM, "Braces of gable, triangle and two-tube trusses. Brace size = truss tube width.")}
+    ${fMm("col_mm", "Column pipe wall")}
+    ${fMm("purlin_mm", "Purlin tube wall")}
+    ${fMm("brace_mm", "Brace tube wall", "Braces of gable, triangle and two-tube trusses. Brace size = truss tube width.")}
   </div></div><div class="rcol">
   <div class="card" data-card="walls"><h3>Walls (front is the bottom of the plan)</h3>${MINI("walls")}
     ${fSel("w_front", "Front wall", W)}${fSel("w_back", "Back wall", W)}${fSel("w_left", "Left wall", W)}${fSel("w_right", "Right wall", W)}
@@ -468,7 +477,20 @@ function drawOpenings() {
 
 /* ---------- calculating ---------- */
 let calcT;
-function recalcSoon() { clearTimeout(calcT); calcT = setTimeout(() => { calcT = null; recalc(); }, 300); }
+function recalcSoon() {
+  if (typingBox()) { PEND.calc = true; return; }               // phone: wait until you leave the box
+  clearTimeout(calcT); calcT = setTimeout(() => { calcT = null; recalc(); }, 300);
+}
+/* phone (24.2.0): what you type is used when you leave the box (Enter, ✓ on the bar, or tap elsewhere) */
+const PEND = { calc: false, cost: false };
+function typingBox() {
+  const a = document.activeElement;
+  return !DESK && !!a && a.tagName === "INPUT" && a.type !== "checkbox" && !!a.closest("main");
+}
+function flushPend() {                                         // run the waiting update now
+  const c = PEND.calc, k = PEND.cost; PEND.calc = PEND.cost = false;
+  if (c) { clearTimeout(calcT); calcT = null; recalc(); } else if (k) recost(false);
+}
 function recalc() {
   R = JSON.parse(API.calc(JSON.stringify({ fields: S.fields, doors: S.doors, windows: S.windows, area_mode: store.quote_cfg.area_mode })));
   $("#ridgeHint").textContent = R.ok ? R.hint : "";
@@ -551,7 +573,7 @@ function drawRates() {
   $("#addCustom").onclick = () => { store.custom.push({ name: "", uom: "units", qty: "1", rate: "" }); recost(true); persistSoon(); };
   lockPrices(el);
 }
-function changed() { recost(false); persistSoon(); }
+function changed() { persistSoon(); if (typingBox()) { PEND.cost = true; return; } recost(false); }
 function fillCosts() {
   C.rows.forEach((r, i) => {
     const a = $("#a" + i), w = $("#w" + i), g = $("#g" + i);
@@ -561,14 +583,24 @@ function fillCosts() {
   if ($("#rtot")) $("#rtot").textContent = C.total;
   fillQuote();
 }
+const QTYPE_NAMES = { both: "Materials + labour", mat: "Materials only", lab: "Labour only" };
+const QTYPE_HINT = { both: "Everything, as before: all materials, tubes, labour and misc items.",
+  mat: "Materials only: panels, channels, frames, screws and the rest. No M.S. tubes, no labour (fabrication, transport, misc items).",
+  lab: "Labour only: fabrication, transport and the misc items per sq ft. No materials." };
+const QTYPE_SUB = { both: "Supply and installation, complete as below", mat: "Supply of materials as below (M.S. structure and labour not included)",
+  lab: "Installation (labour) as below, materials by the client" };
 function drawQuote() {
   const el = $("#tab-quote");
   if (!R.ok) { el.innerHTML = `<div class="err"><b>Room details missing.</b> The costs and the rate per sq ft on this tab come from the room. Fill in the Room tab first. A quotation made only of extra lines can still be made on the PDF tab.</div>`; return; }
   const ln = (k, t, cls = "") => `<div class="q ${cls}"><span>${t}<small id="qh-${k}"></small></span><span id="q-${k}"></span></div>`;
+  const qt = S.job.qtype || "both";
   el.innerHTML = `<div class="hint" style="margin-bottom:8px">Internal only: never printed for the customer.</div>
-  <div class="card"><h3>1. Materials at cost</h3>${ln("panel", "Wall panels")}${ln("roof", "Roof panels")}
-    ${ln("other", "Everything else")}${ln("mat", "Materials total", "b")}<div class="miss" id="qmiss"></div></div>
-  <div class="card"><h3>2. Misc items, per sq ft</h3><div class="hint">Amount = rate per sq ft x the area chosen in 4 (floor or projected). Names and rates are saved.</div>
+  <div class="card"><h3>Quotation type</h3><div class="seg" id="qtype">${Object.entries(QTYPE_NAMES).map(([k, v]) =>
+      `<button data-qt="${k}" class="${k === qt ? "on" : ""}">${v}</button>`).join("")}</div>
+    <div class="hint" id="qthint">${esc(QTYPE_HINT[qt])}</div></div>
+  <div class="card"><h3>1. Costs from the Rates tab</h3>${ln("panel", "Wall panels")}${ln("roof", "Roof panels")}${ln("tubes", "M.S. tubes")}
+    ${ln("labour", "Labour: fabrication, transport")}${ln("other", "Everything else")}${ln("mat", "Total", "b")}<div class="miss" id="qmiss"></div></div>
+  <div class="card" id="qmisc"><h3>2. Misc items (labour), per sq ft</h3><div class="hint">Amount = rate per sq ft x the area chosen in 4 (floor or projected). Names and rates are saved.</div>
     ${store.misc.map((m, i) => `<div class="oc"><div class="row2"><div class="mini" style="grid-column:1/3"><label>Name</label><input data-m="${i}" data-f="name" value="${esc(m.name)}"></div>
       <div class="mini"><label>Rate per sq ft</label><input class="y" data-m="${i}" data-f="rate" inputmode="decimal" value="${esc(m.rate)}"></div>
       <div class="mini"><label>Amount</label><div style="display:flex;gap:8px;align-items:center"><b id="ma${i}" style="flex:1"></b><button class="x" data-mdel="${i}">✕</button></div></div></div></div>`).join("")}
@@ -586,13 +618,24 @@ function drawQuote() {
   el.querySelectorAll("[data-mdel]").forEach(b => b.onclick = () => { store.misc.splice(+b.dataset.mdel, 1); recost(true); persistSoon(); });
   $("#addMisc").onclick = () => { store.misc.push({ name: "", rate: "" }); recost(true); persistSoon(); };
   $("#margin").oninput = e => { S.job.margin = e.target.value; changed(); };
+  el.querySelectorAll("[data-qt]").forEach(b => b.onclick = () => {
+    const k = b.dataset.qt;
+    if (Object.values(QTYPE_SUB).includes(S.pdf.sub)) S.pdf.sub = QTYPE_SUB[k];      // the PDF sub-line follows, unless you typed your own
+    S.job.qtype = k; persistSoon(); recost(true); drawPdf();
+  });
   lockPrices(el);
   fillQuote();
 }
 function fillQuote() {
   const q = C.quote, set = (k, v, h = "") => { const a = $("#q-" + k); if (a) { a.textContent = v; $("#qh-" + k).textContent = h; } };
   if (!$("#q-panel")) return;
-  set("panel", q.panel); set("roof", q.roof); set("other", q.other); set("mat", q.mat);
+  for (const k of ["panel", "roof", "tubes", "labour", "other"]) {
+    const off = !q.inc.includes(k), a = $("#q-" + k);
+    set(k, off ? "not included" : q[k], off && q[k] !== "0" ? ` (${q[k]} on the Rates tab)` : "");
+    a.parentElement.classList.toggle("qoff", off);
+  }
+  set("mat", q.mat);
+  $("#qmisc").classList.toggle("qoff", !q.inc.includes("misc"));
   set("misc", q.misc, `${store.misc.length} item(s) x ${q.area} sq ft`); set("cost", q.cost);
   set("profit", q.profit, `${q.margin}% of ${q.cost}`); set("price", q.price);
   set("area", q.area, q.size); set("exact", q.exact); set("rate", q.rate);
@@ -1411,9 +1454,69 @@ function tidyBox(txt, kind) {             // -> the tidy text, or null to leave 
 document.addEventListener("focusout", e => {
   const el = e.target, kind = boxKind(el); if (!kind) return;
   const v = tidyBox(el.value, kind);
+  if (PEND.calc || PEND.cost) flushPend();                       // phone: the typed value first (its own undo step)
   if (v !== null && v !== el.value) { if (calcT) { clearTimeout(calcT); calcT = null; recalc(); }   // typed value is its own undo step first
     el.value = v; histMerge = !!el.closest("#tab-room"); el.dispatchEvent(new Event("input", { bubbles: true })); }
 }, true);
+
+/* ---------- phone (24.2.0): bar above the keyboard: ▼ ▲ (one step), + − × ÷ ( ) for small sums, ' " for feet, ✓ = done ---------- */
+const STEP_MODE = { ft: "len", ftlist: "len", in: "num", mm: "num", int: "int", money: "num", plain: "num" };
+let KB_EL = null;
+function kbarInit() {
+  if (DESK) return;
+  document.body.insertAdjacentHTML("beforeend", `<div id="kbar" class="hide">
+    <button data-kb="dn" aria-label="One less">&#9660;</button><button data-kb="up" aria-label="One more">&#9650;</button>
+    <span class="kgap"></span>${["+", "−", "×", "÷", "(", ")"].map(c => `<button data-ks="${c}">${c}</button>`).join("")}
+    <button data-ks="'" class="kft">'</button><button data-ks='"' class="kft">"</button>
+    <button data-kb="ok" class="kok" aria-label="Done">&#10003;</button></div>`);
+  const bar = $("#kbar");
+  bar.addEventListener("pointerdown", e => e.preventDefault());     // keep the box (and the keyboard) open
+  bar.addEventListener("mousedown", e => e.preventDefault());
+  bar.addEventListener("click", e => {
+    const b = e.target.closest("button"), el = KB_EL; if (!b || !el) return;
+    if (b.dataset.ks) {
+      const ch = { "−": "-" }[b.dataset.ks] || b.dataset.ks, a = el.selectionStart ?? el.value.length, z = el.selectionEnd ?? a;
+      el.setRangeText(ch, a, z, "end"); el.dispatchEvent(new Event("input", { bubbles: true }));
+    } else if (b.dataset.kb === "ok") el.blur();
+    else stepBox(el, b.dataset.kb === "up");
+  });
+  document.addEventListener("focusin", e => {
+    const k = boxKind(e.target);
+    KB_EL = k ? e.target : null;
+    bar.classList.toggle("ft", k === "ft" || k === "ftlist");
+    placeBar(); setTimeout(placeBar, 350);                  // again once the keyboard has opened
+  });
+  document.addEventListener("focusout", () => setTimeout(() => { if (!boxKind(document.activeElement)) { KB_EL = null; placeBar(); } }, 0));
+  addEventListener("resize", placeBar);
+  document.addEventListener("keydown", e => { if (e.key === "Enter" && KB_EL && e.target === KB_EL) { e.preventDefault(); KB_EL.blur(); } });
+  if (window.visualViewport) { visualViewport.addEventListener("resize", placeBar); visualViewport.addEventListener("scroll", placeBar); }
+}
+function kbOpen() {                                    // the on-screen keyboard takes a good part of the screen
+  if (window.KB_FORCE) return true;                    // tests: there is no keyboard in the test browser
+  const h = window.visualViewport ? visualViewport.height : innerHeight;
+  return h < screen.height * 0.75;
+}
+function placeBar() {                                  // sit on top of the keyboard; only while it is open
+  const bar = $("#kbar"), vv = window.visualViewport; if (!bar) return;
+  bar.classList.toggle("hide", !(KB_EL && kbOpen()));
+  const kb = vv ? Math.max(0, innerHeight - vv.height - vv.offsetTop) : 0;
+  bar.style.bottom = kb + "px";
+}
+function stepBox(el, up) {                             // one up / one down, then update everything at once
+  const kind = boxKind(el); if (!kind) return;
+  const t = tidyBox(el.value, kind);
+  let s = (t ?? el.value);
+  if (kind === "money" || kind === "plain" || kind === "int") s = s.replace(/,/g, "");
+  s = s.replace(/\s*mm$/, "").replace(/"$/, kind === "in" ? "" : '"');
+  let r;
+  try { r = JSON.parse(API.nudge(JSON.stringify({ s, pos: s.length, mode: STEP_MODE[kind], up, fine: false, blank: el.placeholder || "" }))); }
+  catch (err) { return; }
+  const v = tidyBox(r.s, kind) ?? r.s;
+  if (v === el.value) return;
+  el.value = v; el.setSelectionRange(v.length, v.length);
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+  flushPend();
+}
 
 /* ---------- online sync through a private GitHub repo: price list and invoice numbers ----------
    Settings (repo, key, device name) are kept on this device only (eps_sync), never in a backup or in the app.
@@ -1450,6 +1553,47 @@ const ghErr = st => st === 401 ? "the GitHub key is wrong or has expired" : st =
 const offline = e => /fetch|network|load failed/i.test(String(e && e.message || e));
 
 /* prices */
+function keepShared(d) {                           // the shared price list, for the recall (↺) buttons; kept on this device only
+  SYNC.shared = JSON.parse(JSON.stringify({ rates: d.rates || {}, pipe_rates: d.pipe_rates || {}, kg_rate: String(d.kg_rate ?? ""),
+    misc: (d.misc || []).map(m => ({ name: m.name, rate: m.rate })) }));
+  saveSync(); addRecall($("#tab-rates")); addRecall($("#tab-quote"));      // add the ↺ buttons to tabs already drawn
+}
+const sameNum = (a, b) => { const x = String(a ?? "").replace(/,/g, "").trim(), y = String(b ?? "").replace(/,/g, "").trim(); return x === y || (x !== "" && y !== "" && +x === +y); };
+function sharedOf(el) {                            // the shared value for a rate box, or undefined when there is none
+  const sh = SYNC.shared; if (!sh) return undefined;
+  if (el.id === "kg") return sh.kg_rate;
+  if (el.dataset.pipe) return sh.pipe_rates[el.dataset.pipe] ?? "";
+  if (el.dataset.rate && !el.dataset.job) return sh.rates[el.dataset.rate];
+  if (el.dataset.m !== undefined && el.dataset.f === "rate") { const m = (sh.misc || []).find(x => x.name === store.misc[+el.dataset.m].name); return m ? m.rate : undefined; }
+  return undefined;
+}
+function markRecall() {                            // show ↺ next to each rate box that differs from the shared price list
+  document.querySelectorAll("[data-rcl]").forEach(b => {
+    const el = b.previousElementSibling, v = sharedOf(el);
+    b.classList.toggle("hide", v === undefined || sameNum(el.value, v));
+    if (v !== undefined) b.title = "Back to the shared price: " + (String(v).trim() || "kg rate (blank)");
+  });
+}
+function addRecall(root) {
+  if (!SYNC.shared) return;
+  root.querySelectorAll('#kg, [data-pipe], [data-rate]:not([data-job="1"]), [data-m][data-f="rate"]').forEach(el => {
+    if (el.nextElementSibling && el.nextElementSibling.dataset && el.nextElementSibling.dataset.rcl !== undefined) return;
+    el.insertAdjacentHTML("afterend", `<button class="rcl hide" data-rcl aria-label="Back to the shared price">&#8634;</button>`);
+    el.addEventListener("input", markRecall);
+    el.nextElementSibling.onclick = () => {
+      el.value = sharedOf(el) ?? ""; el.dispatchEvent(new Event("input", { bubbles: true }));
+      if (sameShared()) { SYNC.prices_dirty = false; saveSync(); refreshBars(); }
+      markRecall(); recost(false); toast("Shared price put back", 1500);
+    };
+  });
+  markRecall();
+}
+function sameShared() {                            // every price equals the shared list again: nothing to upload
+  const sh = SYNC.shared; if (!sh) return false;
+  const eq = (a, b) => { const k = new Set([...Object.keys(a || {}), ...Object.keys(b || {})]); return [...k].every(x => sameNum((a || {})[x], (b || {})[x])); };
+  return eq(store.rates, sh.rates) && eq(store.pipe_rates, sh.pipe_rates) && sameNum(store.kg_rate, sh.kg_rate) &&
+    store.misc.length === (sh.misc || []).length && store.misc.every((m, i) => m.name === sh.misc[i].name && sameNum(m.rate, sh.misc[i].rate));
+}
 const priceData = () => ({ rates: store.rates, kg_rate: store.kg_rate, pipe_rates: store.pipe_rates, custom: store.custom, misc: store.misc });
 async function pricesPull(loud) {
   if (!syncOn()) return;
@@ -1457,6 +1601,7 @@ async function pricesPull(loud) {
   try {
     const { data } = await ghGet("prices.json");
     if (!data) { if (loud) toast("No price list on GitHub yet. Edit prices and upload them once."); return; }
+    keepShared(data);
     if (data.at && data.at !== SYNC.prices_at) {
       for (const k of ["rates", "pipe_rates"]) if (data[k] && typeof data[k] === "object") store[k] = data[k];
       for (const k of ["custom", "misc"]) if (Array.isArray(data[k])) store[k] = data[k];
@@ -1480,7 +1625,7 @@ async function pricesPush(force) {
     if (!(await ghPut("prices.json", { ...priceData(), at, by: SYNC.device }, sha, `Prices from ${SYNC.device}`))) {
       toast("Someone uploaded at the same moment: try again.", 4000); return;
     }
-    SYNC.prices_at = at; SYNC.prices_by = SYNC.device; SYNC.prices_dirty = false; saveSync();
+    SYNC.prices_at = at; SYNC.prices_by = SYNC.device; SYNC.prices_dirty = false; keepShared(priceData()); saveSync();
     recost(true); toast("Prices uploaded. Other devices get them when they open AAES.", 4000);
   } catch (e) { toast(offline(e) ? "No internet: prices are saved on this device; upload again when online." : "Not uploaded: " + e.message, 6000); }
 }
@@ -1498,6 +1643,7 @@ function lockPrices(el) {                          // prices are free to change 
   el.querySelectorAll(sel).forEach(i => i.addEventListener("input", mark));
   el.querySelectorAll("#addCustom, [data-cdel], #addMisc, [data-mdel]").forEach(b => b.addEventListener("click", mark, true));
   wireBars(el);
+  addRecall(el);
 }
 function wireBars(el) { el.querySelectorAll("[data-upload]").forEach(b => b.onclick = () => askPin(() => pricesPush(false), "Upload prices", "Type the PIN to upload the price list to the other devices.")); }
 function refreshBars() { document.querySelectorAll(".lockbar").forEach(b => { const box = b.parentElement; b.outerHTML = lockBar(); wireBars(box); }); }

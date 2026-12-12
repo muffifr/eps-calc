@@ -57,7 +57,11 @@ def defaults():
                            ss_types=E.SS_TRUSS_TYPES, pc_webs=E.PC_WEBS, area_modes=E.AREA_MODES))
 
 
-LAST = {}                                          # last good room: p, res, layout
+LAST = {}
+LABOUR = ("Fabrication Charges", "Transport")       # labour items on the Rates tab; misc per sq ft items are labour too
+QTYPES = {"both": {"panel", "roof", "tubes", "labour", "other", "misc"},          # materials and labour (as before)
+          "mat": {"panel", "roof", "other"},                                      # materials only, no tubes, no labour
+          "lab": {"labour", "misc"}}                                             # labour only                                          # last good room: p, res, layout
 
 
 def calc(js):
@@ -155,6 +159,8 @@ def cost(js):
     items = LAST["res"]["csv"] if LAST else []
     out, missing = [], []
     panel = roof = other = 0.0
+    tubes = labour = 0.0                           # quotation types: materials only leave out tubes and labour
+    qtype = job.get("qtype") if job.get("qtype") in QTYPES else "both"
     for name, uom, qty, how in items:
         row = dict(name=name, uom=uom, qty=qty, how=how, job=name in E.RatesTab.JOB_ONLY, pipe=False)
         if E.pipe_kg_ft(name) is not None:
@@ -174,16 +180,25 @@ def cost(js):
             txt = job.get("transport", "") if row["job"] else _saved_rate(st.get("rates", {}), name)
             row["rate"] = txt
             rate = E.num(txt) if str(txt).strip() else None
+        grp = ("panel" if name.startswith("Wall Panel") else "roof" if name.startswith("Roof Panel")
+               else "tubes" if row["pipe"] else "labour" if name in LABOUR else "other")
+        used = grp in QTYPES[qtype]
+        row["out"] = not used                          # not in this quotation type (still priced on the Rates tab)
         if rate is None:
             row["amt"] = ""
-            missing.append(name)
+            if used:
+                missing.append(name)
         else:
             amt = qty * rate
             row["amt"] = f"{amt:,.0f}"
-            if name.startswith("Wall Panel"):
+            if grp == "panel":
                 panel += amt
-            elif name.startswith("Roof Panel"):
+            elif grp == "roof":
                 roof += amt
+            elif grp == "tubes":
+                tubes += amt
+            elif grp == "labour":
+                labour += amt
             else:
                 other += amt
         row["csv"] = [name, uom, qty, E.nice(rate) if rate is not None else "",
@@ -203,13 +218,16 @@ def cost(js):
             other += q * rt
         else:
             cust.append("")
-            if str(c.get("name", "")).strip():
+            if str(c.get("name", "")).strip() and "other" in QTYPES[qtype]:
                 missing.append(c["name"].strip())
     lay = LAST.get("layout")
     mode = st.get("quote_cfg", {}).get("area_mode", "floor")
     mode = mode if mode in E.AREA_MODES else "floor"
     area = E.quote_area(lay, mode) if lay else 0.0
-    mat = panel + roof + other
+    inc = QTYPES[qtype]
+    parts_ = dict(panel=panel, roof=roof, tubes=tubes, labour=labour, other=other)
+    allmat = panel + roof + tubes + labour + other
+    mat = sum(v for k, v in parts_.items() if k in inc)
     misc, misc_amt = 0.0, []
     for m in st.get("misc", []):
         rt = E.num(m.get("rate", ""))
@@ -218,6 +236,8 @@ def cost(js):
             continue
         misc_amt.append(f"{rt * area:,.0f}")
         misc += rt * area
+    if "misc" not in inc:
+        misc = 0.0
     tot = mat + misc
     mg = E.num(job.get("margin", ""))
     mg = E.QUOTE_MARGIN if mg is None else mg
@@ -227,6 +247,7 @@ def cost(js):
     rate = E.ceil_to(exact, E.QUOTE_ROUND) if exact > 0 else 0
     est = area * rate
     q = dict(panel=f"{panel:,.0f}", roof=f"{roof:,.0f}", other=f"{other:,.0f}", mat=f"{mat:,.0f}",
+             tubes=f"{tubes:,.0f}", labour=f"{labour:,.0f}", qtype=qtype, inc=sorted(inc),
              misc=f"{misc:,.0f}", cost=f"{tot:,.0f}", margin=f"{mg:g}", profit=f"{profit:,.0f}",
              price=f"{price:,.0f}", area=f"{area:,.2f}".rstrip("0").rstrip("."), exact=f"{exact:,.2f}",
              rate=f"{rate:,.0f}", est=f"{est:,.0f}", rate_num=rate,
@@ -236,8 +257,8 @@ def cost(js):
     LAST["custom"] = st.get("custom", [])
     return json.dumps(dict(rows=out, custom=cust, misc=misc_amt, missing=missing, quote=q,
                            csv=[r["csv"] for r in out] + csv_custom,
-                           total=f"Wall panels {panel:,.0f}   Roof panels {roof:,.0f}   Everything else {other:,.0f}"
-                                 f"   TOTAL {mat:,.0f}"))
+                           total=f"Wall panels {panel:,.0f}   Roof panels {roof:,.0f}   Everything else "
+                                 f"{tubes + labour + other:,.0f}   TOTAL {allmat:,.0f}"))
 
 
 # ---- PDF
