@@ -26,7 +26,7 @@ MAX_BAY = 15.0                   # ft, columns along the length at most 15 ft ap
 MAX_SPAN = 35.0                  # ft, longest truss without any extra support: no columns inside the span
 EDGE_OFF = 0.5          # ft, edge purlin offset inward from the wall line: 6 in standard
 CUT_OVER_IN = 10        # in, a cut end roof sheet needs this much over the end column
-APP_VERSION = "24.1.0"  # x.y.z, the same as epscalc/__init__.py (tools/release.py changes both)
+APP_VERSION = "24.1.1"  # x.y.z, the same as epscalc/__init__.py (tools/release.py changes both)
 VERSION_TXT = re.sub(r"(\.0)+$", "", APP_VERSION)    # shown in the window title and on every PDF page: "24", "24.0.1"
 _HERE = os.path.dirname(os.path.abspath(__file__))
 # The user's files: in the laptop app folder's "data" folder (never replaced by an update); next to this file when it
@@ -1109,6 +1109,24 @@ def compute(p):
             notes.append(f"Roof: the cut sheet ({rem * 12:.0f} in wide) would have only {max(over_in, 0):.0f} in over the end "
                          f"column (needs {CUT_OVER_IN} in), so it goes in the middle of {'each slope' if gable else 'the slope'}, "
                          f"resting on the purlins.")
+    # ---- the roof panel as seen on each elevation (inches): true thickness (plumb), overhang at the eaves and the ends
+    ang_r = math.atan2(rise, S / 2 if gable else S)
+    tr_v = tr / math.cos(ang_r)
+    ov_in, Rh = ov * 12, (lambda y: col_h(y) * 12)        # roof sheet underside at y ft from the front
+    joints, xa = [], -ov
+    for w_ in sheet_w[:-1]:
+        xa += w_
+        joints.append(xa * 12)
+    for e in elev:
+        if e["key"] in ("front", "back"):               # seen from that side: near edge, the surface up to the top
+            near, wall_y = (-ov, 0.0) if e["key"] == "front" else (S + ov, S)
+            top_ = max(Rh(y) for y in ([-ov, S + ov] + ([S / 2] if gable else []))) + tr_v
+            e["roof"] = dict(kind="long", x0=-ov_in, x1=L * 12 + ov_in, soffit=Rh(wall_y), edge=Rh(near), tr=tr_v,
+                             top=max(top_, Rh(near) + tr_v), joints=joints, ov=ov_in)
+        else:                                           # end walls and partitions: the roof cut across, in profile
+            xs_ = [-ov] + ([S / 2] if gable else []) + [S + ov]
+            e["roof"] = dict(kind="end", pts=[(y * 12, Rh(y)) for y in xs_], tr=tr_v,
+                             top=max(Rh(y) for y in xs_) + tr_v, ov=ov_in)
     layout = dict(L=L, S=S, bays=bays, ys=ys, parts=parts, ov=ov, bounds=bounds, cols=cols,
                   hi_front=hi_front, hi_wall=hi_wall, lo_wall=lo_wall, purlin_c=pc_web, vert_u=vert_u, vert_w=vert_w,
                   sec_purlins=[((S - y) if hi_front else y, k) for y, k in pl],
@@ -1760,7 +1778,7 @@ def draw_roofpanels(cv, lay):
 # ----------------------------------------------------------------------------
 EL = dict(panel=PAL["panel"], panel2="#c9dcef", split="#cde8c4", cut="#ffcf8a", carried="#e6d5f5", store="#e6d5f5",
           ch="#d9822b", ch_o="#8a4f12", frame="#5b3a8c", leaf="#f4ecdc", win="#eaf6ff", col=PAL["column"],
-          brick="#e3b9a9", brick_l="#b4553b")
+          brick="#e3b9a9", brick_l="#b4553b", roof=PAL["roof"], roof_e="#7f97ab", roof_o=PAL["roof_o"], soffit="#c9d6e2")
 
 
 def _elev_one(cv, e, ox, base, sc, small):
@@ -1883,6 +1901,21 @@ def _elev_one(cv, e, ox, base, sc, small):
                 continue
             hh = min(top(a), top(b))
             cv.create_rectangle(X(a), Y(0), max(X(b), X(a) + 2), Y(hh), fill=EL["col"], outline=PAL["column_o"])
+    # roof panel (true size): long walls see the eave edge and the slope; end walls see it cut across
+    rf = e.get("roof")
+    if rf and rf["kind"] == "long":
+        x0r, x1r, ed, tv = rf["x0"], rf["x1"], rf["edge"], rf["tr"]
+        if rf["soffit"] < ed - 0.01:                 # high side: the underside of the overhang shows
+            cv.create_rectangle(X(x0r), Y(ed), X(x1r), Y(rf["soffit"]), fill=EL["soffit"], outline=EL["roof_o"])
+        if rf["top"] > ed + tv + 0.01:               # the roof surface rising away to the ridge / high side
+            cv.create_rectangle(X(x0r), Y(rf["top"]), X(x1r), Y(ed + tv), fill=EL["roof"], outline=EL["roof_o"])
+        cv.create_rectangle(X(x0r), Y(ed + tv), X(x1r), Y(ed), fill=EL["roof_e"], outline=EL["roof_o"])
+        for xj in rf["joints"]:                       # roof sheet joints
+            cv.create_line(X(xj), Y(rf["top"]), X(xj), Y(ed), fill=EL["roof_o"])
+    elif rf:
+        bot = [(X(x), Y(h)) for x, h in rf["pts"]]
+        tp_ = [(X(x), Y(h + rf["tr"])) for x, h in reversed(rf["pts"])]
+        cv.create_polygon(*[c for pt in bot + tp_ for c in pt], fill=EL["roof_e"], outline=EL["roof_o"])
     # dimensions
     yb = base + 16
     for i in range(len(lines) - 1):
@@ -1894,7 +1927,11 @@ def _elev_one(cv, e, ox, base, sc, small):
     hr = top(W_)
     dim(cv, xh, base, xh, Y(hr), fmt(hr / 12), side=1)
     if e["gable_end"] and br:
-        cv.create_text(X(br[0]), Y(top(br[0])) - 9, text=f"ridge {fmt(top(br[0]) / 12)}", font=F_TXT, fill=C_TXT)
+        cv.create_text(X(br[0]), Y(top(br[0]) + (rf["tr"] if rf else 0)) - 9, text=f"ridge {fmt(top(br[0]) / 12)}", font=F_TXT, fill=C_TXT)
+    if rf and rf["ov"] > 0:                          # overhang beyond the wall, at the left end
+        xo = rf["x0"] if rf["kind"] == "long" else rf["pts"][0][0]
+        yo = Y((rf["edge"] + rf["tr"]) if rf["kind"] == "long" else (rf["pts"][0][1] + rf["tr"])) - 8
+        dim(cv, X(xo), yo, X(0), yo, fmt(rf["ov"] / 12), font=F_SMALL)
     cx2 = 2 * ox + W_ * sc
     fx = (lambda px: cx2 - px) if e.get("mirror") else (lambda px: px)
     for kk, lst in (("door", e["doors"]), ("win", e["windows"])):
@@ -1906,7 +1943,7 @@ def _elev_one(cv, e, ox, base, sc, small):
             c_ = cv.coords(i_)
             cv.coords(i_, *[cx2 - v if k % 2 == 0 else v for k, v in enumerate(c_)])
     # title and the panel note
-    hmax = max(top(0), top(W_), *(top(x) for x in br))
+    hmax = max(top(0), top(W_), *(top(x) for x in br), rf["top"] if rf else 0)
     cv.create_text(ox, Y(hmax) - (30 if br else 22), anchor="w", text=e["name"], font=F_SUM, fill=C_TITLE)
     mark(cv, ("part:" + e["tag"][1:]) if e["key"] == "partition" else ("wall:" + e["key"]),
          ox - 6, Y(hmax) - 40, X(W_) + 40, base + 44)
@@ -1951,13 +1988,15 @@ def draw_elev(cv, lay, which):
                  [f"Wall panels {lab}:  {n} pcs" for lab, n in lay["count_box"]])
     legend(cv, [("Panel 45\"", EL["panel"], "box"), ("Split at a column", EL["split"], "box"), ("Cut piece", EL["cut"], "box"),
                 ("Offcut reused (\"store\" = from the offcut store)", EL["carried"], "box"), ("Channel 50 mm", EL["ch"], "box"),
-                ("Door/window frame 50 mm", EL["frame"], "box"), ("Column", EL["col"], "box")])
+                ("Door/window frame 50 mm", EL["frame"], "box"), ("Column", EL["col"], "box"),
+                (f"Roof panel {lay['tr']:g}\"", EL["roof_e"], "box")])
     if not show:
         cv.create_text(W / 2, H / 2, text="Nothing to show on this tab.", fill="#888")
         return
-    hmax_ft = max(lay["ridge"], lay["eave"]) * 12
+    hmax_ft = max([max(lay["ridge"], lay["eave"]) * 12] + [e["roof"]["top"] for e in show if e.get("roof")])
     n = len(show)
-    wid = show[0]["width"]
+    ovx = max([e["roof"]["ov"] for e in show if e.get("roof")] + [0])      # roof overhang past each end of the wall
+    wid = show[0]["width"] + 2 * ovx
     avail_h = H - top_y - LEGEND_H                 # less the legend
     per_v = 95                                     # px per drawing for title, dimensions and note
     gap = 70
@@ -1969,16 +2008,16 @@ def draw_elev(cv, lay, which):
         slot = avail_h / nr
         for i, e in enumerate(show):
             base = top_y + slot * (i // 2) + 38 + hmax_ft * sc
-            _elev_one(cv, e, 38 + (i % 2) * (wid * sc + gap), base, sc, sc < 1.2)
+            _elev_one(cv, e, 38 + ovx * sc + (i % 2) * (wid * sc + gap), base, sc, sc < 1.2)
     elif which == "long" and sc_col >= sc_row:
         slot = avail_h / n
         for i, e in enumerate(show):
             base = top_y + slot * i + 38 + hmax_ft * sc_col
-            _elev_one(cv, e, 30, base, sc_col, False)
+            _elev_one(cv, e, 30 + ovx * sc_col, base, sc_col, False)
     else:
         base = top_y + 38 + hmax_ft * sc_row
         for i, e in enumerate(show):
-            _elev_one(cv, e, 38 + i * (wid * sc_row + gap), base, sc_row, n > 3 or sc_row < 1.2)   # room for the height label
+            _elev_one(cv, e, 38 + ovx * sc_row + i * (wid * sc_row + gap), base, sc_row, n > 3 or sc_row < 1.2)   # room for the height label
 
 
 # ----------------------------------------------------------------------------
