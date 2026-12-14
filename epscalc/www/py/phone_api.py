@@ -318,6 +318,23 @@ def _items(st, job, kg, rows):
     return out, tot, prods
 
 
+def terms_for(cfg, qtype, off, add):
+    """Terms printed on a quotation: the saved list for the quotation type (old settings: the payment notes),
+    minus the ones unticked for this quotation, plus this quotation's own, then the shared boxes."""
+    by = cfg.get("terms_by")
+    if isinstance(by, dict):
+        base = by.get(qtype if qtype in QTYPES else "both", [])
+    else:
+        base = cfg.get("notes", "").splitlines()
+    off = {str(x).strip() for x in off or []}
+    terms = [str(x).strip() for x in base if str(x).strip() and str(x).strip() not in off]
+    terms += [str(x).strip() for x in add or [] if str(x).strip()]
+    terms += [cfg[k].strip() for k in ("validity", "completion", "exclusions", "tax") if str(cfg.get(k, "")).strip()]
+    if str(cfg.get("bank", "")).strip():
+        terms.append("Bank details: " + cfg["bank"].strip())
+    return terms
+
+
 # ---- PDF
 class _Note:
     def __init__(self, lines):
@@ -375,10 +392,7 @@ def make_pdf(js):
             txt = ", ".join(x for x in (str(av).strip(), str(sv).strip()) if x)
             if txt:
                 points.append((lab, txt))
-    terms = [ln.strip() for ln in cfg.get("notes", "").splitlines() if ln.strip()]
-    terms += [cfg[k] for k in ("validity", "completion", "exclusions", "tax") if cfg.get(k, "").strip()]
-    if cfg.get("bank", "").strip():
-        terms.append("Bank details: " + cfg["bank"].strip())
+    terms = terms_for(cfg, d.get("qtype", "both"), d.get("terms_off", []), d.get("terms_add", []))
     today = datetime.date.today()
     opts = dict(quote=bool(d.get("quote")), drawings=bool(d.get("drawings")), materials=bool(d.get("materials")), price=False,
                 rate=rt or 0.0, extra=extra, points=points, terms=terms, cfg=cfg,
