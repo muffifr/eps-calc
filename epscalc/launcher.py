@@ -7,7 +7,7 @@ Folder:
   EPS Calc.pyw                 start this
   epscalc/                     the program; an update replaces everything in it (updater.py, from the update kit)
   data/                        the user's files, never touched by an update:
-      eps_rates.json           rates, misc items, added items, quotation settings (also used by the old program)
+      eps_rates.json           rates, misc items, added items, quotation settings
       eps_jobs.json            saved jobs
       eps_current.json         the room on the screen when you last closed
       eps_invoice_draft.json   an invoice you were typing and did not save yet
@@ -74,6 +74,9 @@ def alert(msg):
         print(msg, file=sys.stderr)
 
 
+OLD_PROGRAM = "EPS Calc (old program).pyw"
+
+
 def move_old_files():
     """Before version 24 the files sat next to the program; they now live in data/. Files copied there by hand
     (from an older EPS Calc folder) are moved in on the next start, unless data/ already has that file."""
@@ -86,6 +89,15 @@ def move_old_files():
                 log(f"moved {name} into the data folder")
             except OSError as e:
                 log(f"could not move {name}: {e}")
+    old = os.path.join(ROOT, OLD_PROGRAM)        # the old Tk window is no longer shipped (24.3.0): put it away, not deleted
+    if os.path.isfile(old):
+        try:
+            keep = os.path.join(DATA_DIR, "old program")    # not in backups/: that is the Restore list
+            os.makedirs(keep, exist_ok=True)
+            shutil.move(old, os.path.join(keep, OLD_PROGRAM))
+            log(f"moved {OLD_PROGRAM} to data/old program")
+        except OSError as e:
+            log(f"could not move {OLD_PROGRAM}: {e}")
 
 
 API = None

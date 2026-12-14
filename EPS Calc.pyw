@@ -2,7 +2,7 @@
 
 It opens the EPS Calc screens in a window; the program itself is in the epscalc folder and your files are in the
 data folder (made on the first start). Updates: the Updates page in the side bar (they replace the epscalc folder
-only, never the data folder). The old program: double-click "EPS Calc (old program).pyw".
+only, never the data folder).
 """
 import os
 import sys

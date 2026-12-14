@@ -739,7 +739,7 @@ function termsList() {
   cfg.terms_by = cfg.terms_by || { both: [], mat: [], lab: [] };
   return (cfg.terms_by[k] = cfg.terms_by[k] || []);
 }
-function termsSaved() {                  // the old program still reads the payment notes: keep them = the Full job list
+function termsSaved() {                  // keep the old payment notes = the Full job list (older versions read them)
   const cfg = store.quote_cfg; cfg.notes = (cfg.terms_by.both || []).join("\n"); persistSoon();
 }
 function termsCard() {
