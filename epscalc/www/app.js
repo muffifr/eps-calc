@@ -1022,7 +1022,9 @@ function jobLines(j) {                  // invoice lines from a saved job: its r
   }
   if (!R2.ok) { toast(`${j.name}: ${R2.error}`, 4000); return null; }
   const lines = [];
-  if (P.room_line !== false) {
+  const mat = room.job && room.job.qtype === "mat";        // material quotation: its items become the invoice lines
+  if (mat) for (const x of C2.quote.items || []) if (x.name) lines.push([x.name, x.qty === null ? "" : String(x.qty), x.uom || "", x.rate === null ? "" : String(x.rate)]);
+  if (P.room_line !== false && !mat) {
     const rate = String(P.rate || "").trim() || String(C2.quote.rate_num);
     lines.push([String(P.heading || "").trim() || R2.heading, String(Math.round(C2.quote.area_num * 100) / 100), "sq ft", rate]);
   }
@@ -1156,7 +1158,7 @@ function invoiceSheet(fromSync) {
   $("#addL").onclick = () => { INV.lines.push(["", "", "", ""]); keep(); redraw(); };
   $("#fromJob").onclick = () => {
     if (!jobs.length) { toast("No saved jobs yet: save a job from the Jobs menu first.", 4000); return; }
-    sheet(`<h3 style="margin:0 0 4px">Add from saved job</h3><div class="hint">Adds the room line (area x rate) and the job's extra priced lines.
+    sheet(`<h3 style="margin:0 0 4px">Add from saved job</h3><div class="hint">Adds the room line (area x rate) and the job's extra priced lines (a Material only job: its items).
       You can change or delete any line afterwards.</div>
       <div class="card">${jobs.map((j, i) => `<div class="job"><div><b>${esc(j.name)}</b><small>${esc(j.saved)}</small></div>
         <button class="btn sm" data-pick="${i}">Add</button></div>`).join("")}</div>
