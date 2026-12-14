@@ -1,2 +1,2 @@
 """EPS Calc: EPS panel room calculator (ALI ABBAS Engineering Services)."""
-__version__ = "24.3.0"
+__version__ = "24.3.1"

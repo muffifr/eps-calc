@@ -64,7 +64,8 @@ public class MainActivity extends Activity {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl();
-                if (!HOST.equals(u.getHost())) return new WebResourceResponse("text/plain", "utf-8", null);
+                if ("api.github.com".equals(u.getHost()) && "https".equals(u.getScheme())) return null;   // price / invoice sync: straight to GitHub
+                if (!HOST.equals(u.getHost())) return new WebResourceResponse("text/plain", "utf-8", null);   // nothing else leaves the app
                 String path = u.getPath();
                 if (path == null || path.equals("/")) path = "/index.html";
                 try {

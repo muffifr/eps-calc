@@ -1689,6 +1689,7 @@ async function ghPut(file, data, sha, msg) {       // -> true, or false when som
 const ghErr = st => st === 401 ? "the GitHub key is wrong or has expired" : st === 403 ? "the GitHub key may not write to the data repo"
   : st === 404 ? "the data repo was not found (check its name, and that the key may use it)" : "GitHub answered " + st;
 const offline = e => /fetch|network|load failed/i.test(String(e && e.message || e));
+const noNet = () => navigator.onLine === false ? "no internet." : "could not reach GitHub (check the internet connection, then try again).";
 
 /* prices */
 function keepShared(d) {                           // the shared price list, for the recall (↺) buttons; kept on this device only
@@ -1748,7 +1749,7 @@ async function pricesPull(loud) {
       if (R && R.ok) recost(true);
       toast(`Prices updated from GitHub (${data.by || "another device"}, ${nice(data.at)}).`, 4000);
     } else if (loud) toast("Prices are up to date.");
-  } catch (e) { if (loud) toast(offline(e) ? "No internet: using the prices on this device." : "Prices not fetched: " + e.message, 5000); }
+  } catch (e) { if (loud) toast(offline(e) ? "Prices not fetched: " + noNet() + " Using the prices on this device." : "Prices not fetched: " + e.message, 5000); }
 }
 async function pricesPush(force) {
   try {
@@ -1770,9 +1771,10 @@ async function pricesPush(force) {
 function lockBar() {                               // only with sync on: where the prices came from, and the upload button
   if (!syncOn()) return "";
   const by = SYNC.prices_at ? `Price list from GitHub: ${esc(SYNC.prices_by || "")}, ${esc(nice(SYNC.prices_at))}.` : "No price list on GitHub yet.";
-  if (!SYNC.prices_dirty) return `<div class="lockbar"><span>${by} Changes you make here stay on this device until you upload them.</span></div>`;
+  const get = `<button class="btn alt sm" data-getp>&#10227; Get prices</button>`;
+  if (!SYNC.prices_dirty) return `<div class="lockbar"><span>${by} Changes you make here stay on this device until you upload them.</span>${get}</div>`;
   return `<div class="lockbar on"><span><b>Price changes on this device only.</b> Upload them (PIN) so other devices get them.</span>
-    <button class="btn sm" data-upload>Upload prices</button></div>`;
+    <button class="btn sm" data-upload>Upload prices</button>${get}</div>`;
 }
 function lockPrices(el) {                          // prices are free to change here; mark them as changed for the upload
   if (el.id === "tab-quote") { const c = el.querySelector("[data-m]"); const card = c ? c.closest(".card") : $("#addMisc").closest(".card"); card.insertAdjacentHTML("afterbegin", lockBar()); }
@@ -1783,7 +1785,15 @@ function lockPrices(el) {                          // prices are free to change 
   wireBars(el);
   addRecall(el);
 }
-function wireBars(el) { el.querySelectorAll("[data-upload]").forEach(b => b.onclick = () => askPin(() => pricesPush(false), "Upload prices", "Type the PIN to upload the price list to the other devices.")); }
+function wireBars(el) {
+  el.querySelectorAll("[data-upload]").forEach(b => b.onclick = () => askPin(() => pricesPush(false), "Upload prices", "Type the PIN to upload the price list to the other devices."));
+  el.querySelectorAll("[data-getp]").forEach(b => b.onclick = () => getPrices());
+}
+function getPrices() {                             // the "Get prices" button: the newest shared price list, now
+  if (!SYNC.prices_dirty) { SYNC.prices_at = ""; return pricesPull(true).then(refreshBars); }   // fetch again even if it looks the same
+  ask("Get prices from GitHub", "<p>This device has price changes that were not uploaded. Getting the prices from GitHub replaces them.</p>",
+    "Replace mine", () => { SYNC.prices_dirty = false; SYNC.prices_at = ""; saveSync(); pricesPull(true).then(refreshBars); });
+}
 function refreshBars() { document.querySelectorAll(".lockbar").forEach(b => { const box = b.parentElement; b.outerHTML = lockBar(); wireBars(box); }); }
 function askPin(ok, title = "Upload prices", hint = "Type the PIN.") {
   sheet(`<h3 style="margin:0 0 6px">${esc(title)}</h3><div class="hint">${esc(hint)}</div>
@@ -1875,7 +1885,7 @@ function syncCardWire(host) {
       await pricesPull(false); await invPush();
       if (R && R.ok) recost(true);              // the Rates and Quote tabs show the sync bar now
       again(); toast(`Connected to ${SYNC.repo}${j.private === false ? " (warning: this repo is public)" : ""}.`, 4000);
-    } catch (e) { $("#syMsg").textContent = "Not connected: " + (offline(e) ? "no internet." : e.message + "."); }
+    } catch (e) { $("#syMsg").textContent = "Not connected: " + (offline(e) ? noNet() : e.message + "."); }
   };
   if ($("#syNow")) $("#syNow").onclick = async () => { await pricesPull(true); await invPush(); again(); };
   if ($("#syDiscard")) $("#syDiscard").onclick = () => ask("Discard price changes", "<p>Forget the price changes on this device that were not uploaded, and take the price list from GitHub?</p>", "Discard", () => {
