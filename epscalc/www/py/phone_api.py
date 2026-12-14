@@ -255,10 +255,67 @@ def cost(js):
              area_label=E.AREA_MODES[mode],
              size=f"{E.AREA_MODES[mode]}: {E.area_how(lay, mode)}" if lay else "enter the room first")
     LAST["custom"] = st.get("custom", [])
-    return json.dumps(dict(rows=out, custom=cust, misc=misc_amt, missing=missing, quote=q,
+    items, items_num, prods = _items(st, job, kg, out)
+    if qtype == "mat":                             # material quotation: the item list is the quotation
+        missing = [x["name"] for x in items if x["amt"] == "" and x["name"]]
+    q.update(items=items, items_num=items_num, items_total=f"{items_num:,.0f}")
+    LAST["items"] = items
+    return json.dumps(dict(rows=out, products=prods, custom=cust, misc=misc_amt, missing=missing, quote=q,
                            csv=[r["csv"] for r in out] + csv_custom,
                            total=f"Wall panels {panel:,.0f}   Roof panels {roof:,.0f}   Everything else "
                                  f"{tubes + labour + other:,.0f}   TOTAL {allmat:,.0f}"))
+
+
+def _rate_of(st, name, kg):
+    """The Rates-tab price of any item (saved rate, own pipe rate or kg rate), or None."""
+    if E.pipe_kg_ft(name) is not None:
+        ownt = str(st.get("pipe_rates", {}).get(name, "")).strip()
+        if ownt and E.num(ownt) is not None:
+            return E.num(ownt)
+        pr = E.pipe_rate(name, kg)
+        return pr[2] if pr else None
+    txt = _saved_rate(st.get("rates", {}), name)
+    if not str(txt).strip():
+        for c in st.get("custom", []):
+            if str(c.get("name", "")).strip() == name:
+                txt = c.get("rate", "")
+    return E.num(txt) if str(txt).strip() else None
+
+
+def _fq(x):
+    return f"{x:,.0f}" if float(x).is_integer() else f"{x:,.2f}".rstrip("0")
+
+
+def _items(st, job, kg, rows):
+    """Material quotation lines (job mat_items). Blank qty = the room's qty, blank rate = the Rates-tab price."""
+    room = {r["name"]: r for r in rows}
+    cust_uom = {str(c.get("name", "")).strip(): str(c.get("uom", "")).strip() for c in st.get("custom", [])}
+    out, tot = [], 0.0
+    for m in job.get("mat_items", []) or []:
+        name = str(m.get("name", "")).strip()
+        r = room.get(name)
+        qt, rt = str(m.get("qty", "")).strip(), str(m.get("rate", "")).strip()
+        gone = False
+        if qt:
+            qty = E.num(qt)
+        elif r is not None:
+            qty = r["qty"]
+        else:
+            qty, gone = (0 if m.get("src") == "room" else None), m.get("src") == "room"
+        rate = E.num(rt) if rt else _rate_of(st, name, kg)
+        uom = str(m.get("uom", "")).strip() or (r["uom"] if r else cust_uom.get(name, ""))
+        amt = qty * rate if qty is not None and rate is not None else None
+        tot += amt or 0.0
+        out.append(dict(name=name, uom=uom, qty_t=_fq(qty) if qty is not None else "", qty_auto=not qt,
+                        rate_t=_fq(rate) if rate is not None else "", rate_auto=not rt and rate is not None,
+                        amt=f"{amt:,.0f}" if amt is not None else "", gone=gone, qty=qty, rate=rate))
+    names = set(room) | set(st.get("rates", {})) | set(st.get("pipe_rates", {})) | {n for n in cust_uom if n}
+    prods = []
+    for n in sorted(names, key=str.lower):
+        rr = _rate_of(st, n, kg)
+        prods.append(dict(name=n, uom=room[n]["uom"] if n in room else cust_uom.get(n, ""),
+                          rate=_fq(rr) if rr is not None else ""))
+    return out, tot, prods
 
 
 # ---- PDF
