@@ -3683,7 +3683,13 @@ def draw_quotation(q, measure):
     measure(text, size, bold) -> width in points (Helvetica)."""
     W, H = QUOTE_W, QUOTE_H
     X0, X1 = 48.0, W - 48.0
-    cx = [X0, 72.0, X1 - 164.0, X1 - 118.0, X1 - 76.0, X1]   # SR# | DESCRIPTION | Sqft | Rate | Amount
+    items = q.get("items")                              # material quotation: (name, uom, qty, rate) lines, no room line
+    if items:
+        cols = (("uom", "UoM"), ("sq", "Qty"), ("rt", "Rate"))
+        cx = [X0, 72.0, X1 - 210.0, X1 - 164.0, X1 - 118.0, X1 - 76.0, X1]   # SR# | DESCRIPTION | UoM | Qty | Rate | Amount
+    else:
+        cols = (("sq", "Sqft"), ("rt", "Rate"))
+        cx = [X0, 72.0, X1 - 164.0, X1 - 118.0, X1 - 76.0, X1]   # SR# | DESCRIPTION | Sqft | Rate | Amount
     BOT = H - 64.0                                      # rows and boxes stay above the footer
     cfg = q["cfg"]
     blk, grey, white = (0, 0, 0), (0.3, 0.3, 0.3), (1, 1, 1)
@@ -3762,12 +3768,12 @@ def draw_quotation(q, measure):
         pg.rect(X0, y, X1 - X0, 16, QC_DARK, QC_DARK, 0.5)
         t(pg, (cx[0] + cx[1]) / 2, y + 11.5, "SR#", 8.5, True, "c", white)
         t(pg, cx[1] + 4, y + 11.5, "DESCRIPTION", 8.5, True, rgb=white)
-        for c_, lab in ((2, "Sqft"), (3, "Rate"), (4, "Amount (PKR)")):
+        for c_, lab in [(2 + i_, lb) for i_, (k_, lb) in enumerate(cols)] + [(len(cx) - 2, "Amount (PKR)")]:
             t(pg, (cx[c_] + cx[c_ + 1]) / 2, y + 11.5, lab, 8.5, True, "c", white)
         return y + 16
 
     rows = []
-    room = q.get("room_line", True)              # line 1: the room, area x rate, with the room points
+    room = q.get("room_line", True) and not items  # line 1: the room, area x rate, with the room points
     total = q["area"] * q["rate"] if room else 0.0
     dwid = cx[2] - cx[1] - 8
     l1 = [(ln, True) for ln in wrap(q["heading"], dwid, 9, True)] + \
@@ -3789,10 +3795,18 @@ def draw_quotation(q, measure):
                 cur = nxt
         ls.append(cur)
         rows.append(dict(sr=chr(ord("a") + k), label=lab + ": ", lines=[(ln, False) for ln in ls]))
+    for k, (nm, uom, qt, rr) in enumerate(items or []):
+        amt = qt * rr if qt is not None and rr is not None else None
+        total += amt or 0
+        rows.append(dict(sr=str(k + 1), lines=[(ln, True) for ln in wrap(nm, dwid, 9, True)], uom=uom,
+                         sq=f"{nice(qt):,}" if qt is not None else "", rt=f"{nice(rr):,}" if rr is not None else "\u2014",
+                         amt=f"{amt:,.0f}" if amt is not None else "\u2014"))
+    first_x = 2 if room else 1
+    first_x = len(items) + 1 if items else first_x
     for k, (dsc, sq, rr) in enumerate(q["extra"]):
         amt = (sq * rr if sq is not None else rr) if rr is not None else 0
         total += amt
-        rows.append(dict(sr=str(k + (2 if room else 1)), lines=[(ln, True) for ln in wrap(dsc, dwid, 9, True)],
+        rows.append(dict(sr=str(k + first_x), lines=[(ln, True) for ln in wrap(dsc, dwid, 9, True)],
                          sq=f"{nice(sq):,}" if sq is not None else "", rt=f"{nice(rr):,}" if rr is not None else "",
                          amt=f"{amt:,.0f}" if rr is not None else ""))
     y = head_row(pg, y)
@@ -3815,7 +3829,7 @@ def draw_quotation(q, measure):
             t(pg, xx, y + 11 + 11 * i_, ln, 8.5 if (row.get("fill") and not bold) else 9, bold,
               rgb=grey if (row.get("fill") and not bold) else blk)
         mid = y + h_ / 2 + 3.5
-        for c_, key in ((2, "sq"), (3, "rt")):
+        for c_, key in [(2 + i_, k_) for i_, (k_, lb) in enumerate(cols)]:
             if row.get(key):
                 t(pg, (cx[c_] + cx[c_ + 1]) / 2, mid, row[key], 9, True, "c")
         if row.get("amt"):
@@ -3831,7 +3845,7 @@ def draw_quotation(q, measure):
     if y + need > BOT:
         pg, y = new_page(False)
     pg.rect(X0, y, X1 - X0, 20, QC_DARK, QC_DARK, 0.5)
-    t(pg, cx[4] - 6, y + 14, "TOTAL (PKR)", 10.5, True, "r", white)
+    t(pg, cx[-2] - 6, y + 14, "TOTAL (PKR)", 10.5, True, "r", white)
     t(pg, X1 - 5, y + 14, f"{total:,.0f}", 10.5, True, "r", white)
     y += 20 + 14
     if term_lines:
@@ -4842,7 +4856,7 @@ class App(tk.Tk):
                                          date=opts["date"] or f"{d_.day}-{d_:%b-%y}", heading=opts["heading"],
                                          sub=opts["sub"], area=area, rate=opts["rate"], points=opts["points"],
                                          extra=opts["extra"], terms=opts["terms"], cfg=opts["cfg"],
-                                         room_line=opts.get("room_line", True)), measure)
+                                         room_line=opts.get("room_line", True), items=opts.get("items")), measure)
             pages[0:0] = [("Quotation", qp) for qp in qpages]
             for n, qp in enumerate(qpages, 1):
                 x_, y_ = qp.page_xy

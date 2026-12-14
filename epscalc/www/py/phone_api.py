@@ -371,6 +371,12 @@ def make_pdf(js):
         raise ValueError("Tick at least one thing to put in the PDF.")
     rt = E.num(d.get("rate", ""))
     room_line = bool(d.get("room_line", True)) or not d.get("quote")
+    items = None
+    if d.get("qtype") == "mat" and d.get("quote"):     # material quotation: the item list from the Quote tab, no room line
+        items = [(x["name"], x["uom"], x["qty"], x["rate"]) for x in LAST.get("items", []) if x["name"]]
+        if not items:
+            raise ValueError("Add at least one item on the Quote tab (Material only).")
+        room_line = False
     if d.get("quote") and room_line and (rt is None or rt <= 0):
         raise ValueError("Type the rate per sq ft.")
     extra = []
@@ -381,7 +387,7 @@ def make_pdf(js):
         if (sq and E.num(sq) is None) or (rr and E.num(rr) is None):
             raise ValueError(f"Extra line: sqft and rate must be numbers: '{dsc}'.")
         extra.append((dsc, E.num(sq) if sq else None, E.num(rr) if rr else None))
-    if d.get("quote") and not room_line and not extra:
+    if d.get("quote") and not room_line and not extra and not items:
         raise ValueError("Without the room line, type at least one extra line.")
     cfg = d["cfg"]
     mode = cfg.get("area_mode", "floor")
@@ -398,7 +404,7 @@ def make_pdf(js):
                 rate=rt or 0.0, extra=extra, points=points, terms=terms, cfg=cfg,
                 to=d.get("to", ""), att=d.get("att", ""), project=d.get("project", ""),
                 date=d.get("date", "") or f"{today.day}-{today:%b-%y}", heading=d.get("heading", ""),
-                sub=d.get("sub", ""), room_line=room_line, area=E.quote_area(LAST["layout"], mode) if LAST.get("layout") else 0, area_mode=mode)
+                sub=d.get("sub", ""), room_line=room_line, items=items, area=E.quote_area(LAST["layout"], mode) if LAST.get("layout") else 0, area_mode=mode)
     path = os.path.join(tempfile.gettempdir(), "eps_out.pdf")
     _Pdf().write_pdf(path, opts)
     with open(path, "rb") as f:
