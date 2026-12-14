@@ -346,3 +346,35 @@ html.dark #kbar { background: #1a2129; border-color: #2c3641; }
 html.dark #kbar button { background: #2a333d; color: #e6edf4; }
 html.dark #kbar [data-kb="up"], html.dark #kbar [data-kb="dn"] { background: #1b5e86; color: #fff; }
 html.dark #kbar .kok { background: #2e7d32; }
+/* 24.3.0: material quotation items, product list, terms per type, laptop theme button */
+.it .ig { display: grid; grid-template-columns: .9fr .9fr 1fr 1.1fr; gap: 6px; align-items: end; }
+.it .iamt { text-align: right; padding-bottom: 8px; font-variant-numeric: tabular-nums; }
+.it .tag { font-size: 10.5px; font-weight: 600; color: #74808d; }
+.it .hb { display: flex; gap: 6px; align-items: center; }
+.prow { display: flex; justify-content: space-between; gap: 10px; padding: 10px 4px; border-bottom: 1px solid #eef2f6; font-size: 14.5px; cursor: pointer; }
+.prow small { color: #74808d; white-space: nowrap; }
+.prow.new { color: #1b5e86; font-weight: 600; }
+#ppL { max-height: 55vh; overflow: auto; margin-top: 6px; }
+.tm { display: flex; gap: 8px; align-items: flex-start; padding: 6px 0; border-bottom: 1px solid #eef2f6; font-size: 14px; }
+.tm input[type=checkbox] { width: 22px; height: 22px; flex: none; }
+.tm .t { flex: 1; min-width: 0; }
+.tm .t.off { color: #9aa5b1; text-decoration: line-through; }
+.tm textarea { flex: 1; min-width: 0; }
+.tm .ed { border: 0; background: #e1eef7; color: #1b5e86; border-radius: 7px; padding: 5px 8px; font-size: 12.5px; flex: none; }
+.tm.new { background: #fff8dc; border: 1px dashed #d9b84a; border-radius: 8px; padding: 6px; margin: 4px 0; }
+.desk #themeBtn { font: inherit; font-size: 13.5px; font-weight: 600; color: #fff; background: #ffffff1f; border: 1px solid #ffffff55; border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+.desk #themeBtn:hover { background: #ffffff38; }
+html.dark .prow, html.dark .tm { border-color: #2c3641; }
+html.dark .prow small, html.dark .it .tag { color: #93a1b0; }
+html.dark .prow.new { color: #8cc4ea; }
+html.dark .tm .ed { background: #22384a; color: #8cc4ea; }
+html.dark .tm .t.off { color: #6c7987; }
+html.dark .tm.new { background: #3a3315; border-color: #8a7330; }
+.it .ig { grid-template-columns: 1fr 1.1fr 1.1fr .95fr; }
+.it .ig input { padding-left: 6px; padding-right: 4px; }
+.tm.new { flex-wrap: wrap; }
+.tm.new textarea { flex-basis: 100%; }
+.tm.new .ed:first-of-type { margin-left: auto; }
+.desk #tab-quote #qitems { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.desk #tab-quote #qitems > h3, .desk #tab-quote #qitems > .hint, .desk #tab-quote #qitems > .btns, .desk #tab-quote #qitems > .q,
+.desk #tab-quote #qitems > .miss { grid-column: 1 / -1; }

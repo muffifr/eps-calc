@@ -135,6 +135,12 @@ def normalise_store(js):
             elif k in E.QUOTE_CFG and isinstance(v, str):
                 qc[k] = v
     E.migrate_cfg(qc)
+    tb = d.get("quote_cfg", {}).get("terms_by") if isinstance(d.get("quote_cfg"), dict) else None
+    if isinstance(tb, dict):                                  # terms per quotation type (24.3.0)
+        qc["terms_by"] = {k: [str(x) for x in tb.get(k, []) if isinstance(x, str)] for k in QTYPES}
+    else:                                                      # older settings: the payment notes for every type
+        lines = [ln.strip() for ln in qc.get("notes", "").splitlines() if ln.strip()]
+        qc["terms_by"] = {k: list(lines) for k in QTYPES}
     if "jobs" in d and isinstance(d["jobs"], list):         # phone backup: saved jobs ride along
         out["jobs"] = d["jobs"]
     if isinstance(d.get("inv_log"), list):                   # and the invoice log

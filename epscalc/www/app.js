@@ -126,10 +126,16 @@ function sysDark() {
   try { if (!DESK && A && A.isNight) return !!A.isNight(); } catch (e) { /* older app */ }
   return !!(window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches);
 }
+const THEMES = ["Auto", "Light", "Dark"];
+const themeBtn = document.getElementById("themeBtn");
+if (themeBtn) themeBtn.onclick = () => { SET.theme = THEMES[(THEMES.indexOf(SET.theme || "Auto") + 1) % 3]; saveSet(); applyTheme(); };
 function applyTheme() {
   const t = SET.theme || "Auto", dark = t === "Dark" || (t === "Auto" && sysDark());
   document.documentElement.classList.toggle("dark", dark);
   const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = dark ? "#123f5c" : "#1b5e86";
+  const b = document.getElementById("themeBtn");
+  if (b) { b.textContent = { Auto: "\u25D0 Auto", Light: "\u2600 Light", Dark: "\u263E Dark" }[t] || t;
+           b.title = `Appearance: ${t}. Click for ${THEMES[(THEMES.indexOf(t) + 1) % 3]}.`; }
 }
 if (window.matchMedia) matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => applyTheme());
 document.addEventListener("visibilitychange", () => { if (!document.hidden) applyTheme(); });
@@ -535,7 +541,7 @@ function saveCsv() {
 /* ---------- Rates and Quote ---------- */
 function recost(rebuild) {
   C = JSON.parse(API.cost(JSON.stringify({ store, job: S.job })));
-  const sig = JSON.stringify([C.rows.map(r => r.name + r.qtyt), store.custom.length, store.misc.length, R && R.ok]);
+  const sig = JSON.stringify([C.rows.map(r => r.name + r.qtyt), store.custom.length, store.misc.length, R && R.ok, S.job.qtype, (S.job.mat_items || []).length]);
   if (rebuild || sig !== rateSig) { rateSig = sig; drawRates(); drawQuote(); }
   else fillCosts();
 }
@@ -583,21 +589,105 @@ function fillCosts() {
   if ($("#rtot")) $("#rtot").textContent = C.total;
   fillQuote();
 }
-const QTYPE_NAMES = { both: "Materials + labour", mat: "Materials only", lab: "Labour only" };
-const QTYPE_HINT = { both: "Everything, as before: all materials, tubes, labour and misc items.",
-  mat: "Materials only: panels, channels, frames, screws and the rest. No M.S. tubes, no labour (fabrication, transport, misc items).",
-  lab: "Labour only: fabrication, transport and the misc items per sq ft. No materials." };
+const QTYPE_NAMES = { both: "Full job", mat: "Material only", lab: "Fabrication only" };
+const QTYPE_HINT = { both: "Everything, as before: all materials, tubes, labour and misc items, priced per sq ft.",
+  mat: "Material only: a list of items with qty and rate. Pick them from this room or from your product list.",
+  lab: "Fabrication only: fabrication, transport and the misc items per sq ft. Materials by the client." };
 const QTYPE_SUB = { both: "Supply and installation, complete as below", mat: "Supply of materials as below (M.S. structure and labour not included)",
   lab: "Installation (labour) as below, materials by the client" };
+const LABOUR_ROWS = ["Fabrication Charges", "Transport"];
+const matItems = () => (S.job.mat_items = S.job.mat_items || []);
+function itemsCard() {
+  const it = matItems(), room = !!(R && R.ok);
+  return `<div class="card" id="qitems"><h3>Items</h3><div class="hint">Grey = automatic (the room's qty, your saved price). Type to change it for this job.</div>
+    ${it.map((x, i) => `<div class="oc it"><div class="h"><span>${esc(x.name || "(no name)")} <small class="tag">${x.src === "room" ? "ROOM" : "LIST"}</small></span>
+      <span class="hb">${moveBtns("imv", i, it.length)}<button class="x" data-idel="${i}">✕</button></span></div>
+      <div class="ig"><div class="mini"><label>UoM</label><input data-it="${i}" data-f="uom" list="uomList" value="${esc(x.uom || "")}"></div>
+      <div class="mini"><label>Qty</label><input data-it="${i}" data-f="qty" inputmode="decimal" value="${esc(x.qty || "")}"></div>
+      <div class="mini"><label>Rate</label><input data-it="${i}" data-f="rate" inputmode="decimal" value="${esc(x.rate || "")}"></div>
+      <b class="iamt" id="ia${i}"></b></div><div class="miss" id="ig${i}"></div></div>`).join("")}
+    <datalist id="uomList">${UOMS.map(u => `<option value="${esc(u)}">`).join("")}</datalist>
+    <div class="btns"><button class="btn alt sm" id="addRoomIt"${room ? "" : " disabled"}>+ From this room</button><button class="btn alt sm" id="addListIt">+ From product list</button></div>
+    ${room ? "" : `<div class="hint">Enter the room details to pick items from the room.</div>`}
+    <div class="q b"><span>Total</span><span id="q-items"></span></div><div class="miss" id="qmiss"></div></div>`;
+}
+function itemsWire(el) {
+  const it = matItems(), redraw = () => { persistSoon(); const y = el.scrollTop; recost(true); drawPdf(); el.scrollTop = y; };
+  el.querySelectorAll("[data-it]").forEach(i => i.oninput = () => { it[+i.dataset.it][i.dataset.f] = i.value; changed(); });
+  el.querySelectorAll("[data-idel]").forEach(b => b.onclick = () => { it.splice(+b.dataset.idel, 1); redraw(); });
+  el.querySelectorAll("[data-imv]").forEach(b => b.onclick = () => {
+    const [i, d] = b.dataset.imv.split(",").map(Number), j = i + d;
+    if (j >= 0 && j < it.length) { [it[i], it[j]] = [it[j], it[i]]; redraw(); }
+  });
+  $("#addRoomIt").onclick = () => roomPicker(redraw);
+  $("#addListIt").onclick = () => productPicker(redraw);
+}
+function roomPicker(done) {                // tick the room's materials to quote; tubes and labour start unticked
+  const it = matItems(), have = new Set(it.map(x => x.name)), first = !it.some(x => x.src === "room");
+  const on = r => have.has(r.name) || (first && !r.pipe && !LABOUR_ROWS.includes(r.name));
+  sheet(`<h3 style="margin:0 0 4px">Items from this room</h3><div class="hint">Tubes and labour start unticked. Untick to take an item out.</div>
+    ${C.rows.map((r, i) => `<label class="chk"><input type="checkbox" data-rp="${i}"${on(r) ? " checked" : ""}>${esc(r.name)} — ${esc(r.qtyt)} ${esc(r.uom)}</label>`).join("")}
+    <div class="btns"><button class="btn alt" id="rpNo">Cancel</button><button class="btn" id="rpOk">Done</button></div>`);
+  $("#rpNo").onclick = closeSheet;
+  $("#rpOk").onclick = () => {
+    const pick = new Set([...document.querySelectorAll("[data-rp]")].filter(c => c.checked).map(c => C.rows[+c.dataset.rp].name));
+    const roomNames = new Set(C.rows.map(r => r.name));
+    S.job.mat_items = it.filter(x => !roomNames.has(x.name) || pick.has(x.name));
+    for (const r of C.rows) if (pick.has(r.name) && !have.has(r.name)) S.job.mat_items.push({ name: r.name, uom: "", qty: "", rate: "", src: "room" });
+    closeSheet(); done();
+  };
+}
+function productPicker(done) {             // the Rates-tab items with their saved prices, or a new name
+  sheet(`<h3 style="margin:0 0 6px">Product list</h3><input id="ppQ" placeholder="Search or type a new item" autocomplete="off" style="width:100%">
+    <div id="ppL"></div><div class="btns"><button class="btn alt" id="ppNo">Close</button></div>`);
+  const add = (name, uom) => {
+    matItems().push({ name, uom: uom || "", qty: "", rate: "", src: "list" });
+    closeSheet(); done();
+    const q = document.querySelector(`[data-it="${matItems().length - 1}"][data-f="qty"]`); if (q) q.focus();
+  };
+  const list = () => {
+    const t = $("#ppQ").value.trim(), lo = t.toLowerCase();
+    const ps = C.products.filter(p => !lo || p.name.toLowerCase().includes(lo));
+    $("#ppL").innerHTML = ps.map((p, i) => `<div class="prow" data-pp="${i}"><span>${esc(p.name)}</span><small>${p.rate ? esc(p.rate) + (p.uom ? " / " + esc(p.uom) : "") : "no price yet"}</small></div>`).join("") +
+      (t && !C.products.some(p => p.name.toLowerCase() === lo) ? `<div class="prow new" id="ppNew"><span>＋ New item: "${esc(t)}"</span></div>` : "");
+    $("#ppL").querySelectorAll("[data-pp]").forEach(d => d.onclick = () => add(ps[+d.dataset.pp].name, ps[+d.dataset.pp].uom));
+    const n = $("#ppNew"); if (n) n.onclick = () => add(t, "");
+  };
+  $("#ppQ").oninput = list; $("#ppNo").onclick = closeSheet; list();
+}
+function fillItems() {
+  const q = C.quote;
+  (q.items || []).forEach((x, i) => {
+    const a = $("#ia" + i); if (!a) return;
+    a.textContent = x.amt || "—";
+    const qb = document.querySelector(`[data-it="${i}"][data-f="qty"]`), rb = document.querySelector(`[data-it="${i}"][data-f="rate"]`),
+      ub = document.querySelector(`[data-it="${i}"][data-f="uom"]`);
+    if (qb) qb.placeholder = x.qty_auto ? x.qty_t || "qty" : "";
+    if (rb) rb.placeholder = x.rate_auto ? x.rate_t : "price?";
+    if (ub) ub.placeholder = x.uom || "";
+    $("#ig" + i).textContent = x.gone ? "Not in the room now (qty 0). Type a qty or remove it." : "";
+  });
+  if ($("#q-items")) $("#q-items").textContent = q.items_total;
+  $("#qmiss").textContent = C.missing.length ? `No rate yet for ${C.missing.length} item(s), counted as 0: ${C.missing.join(", ")}` : "";
+}
 function drawQuote() {
   const el = $("#tab-quote");
-  if (!R.ok) { el.innerHTML = `<div class="err"><b>Room details missing.</b> The costs and the rate per sq ft on this tab come from the room. Fill in the Room tab first. A quotation made only of extra lines can still be made on the PDF tab.</div>`; return; }
   const ln = (k, t, cls = "") => `<div class="q ${cls}"><span>${t}<small id="qh-${k}"></small></span><span id="q-${k}"></span></div>`;
   const qt = S.job.qtype || "both";
-  el.innerHTML = `<div class="hint" style="margin-bottom:8px">Internal only: never printed for the customer.</div>
-  <div class="card"><h3>Quotation type</h3><div class="seg" id="qtype">${Object.entries(QTYPE_NAMES).map(([k, v]) =>
+  const head = `<div class="card"><h3>Quotation type</h3><div class="seg" id="qtype">${Object.entries(QTYPE_NAMES).map(([k, v]) =>
       `<button data-qt="${k}" class="${k === qt ? "on" : ""}">${v}</button>`).join("")}</div>
-    <div class="hint" id="qthint">${esc(QTYPE_HINT[qt])}</div></div>
+    <div class="hint" id="qthint">${esc(QTYPE_HINT[qt])}</div></div>`;
+  const wireType = () => el.querySelectorAll("[data-qt]").forEach(b => b.onclick = () => {
+    const k = b.dataset.qt;
+    if (Object.values(QTYPE_SUB).includes(S.pdf.sub)) S.pdf.sub = QTYPE_SUB[k];      // the PDF sub-line follows, unless you typed your own
+    S.job.qtype = k; persistSoon(); recost(true); drawPdf();
+  });
+  if (qt === "mat") {                       // material quotation: the item list (works without a room too)
+    el.innerHTML = head + itemsCard(); wireType(); itemsWire(el); fillItems(); return;
+  }
+  if (!R.ok) { el.innerHTML = head + `<div class="err"><b>Room details missing.</b> The costs and the rate per sq ft on this tab come from the room. Fill in the Room tab first. A quotation made only of extra lines can still be made on the PDF tab, or choose Material only.</div>`; wireType(); return; }
+  el.innerHTML = `<div class="hint" style="margin-bottom:8px">Internal only: never printed for the customer.</div>
+  ${head}
   <div class="card"><h3>1. Costs from the Rates tab</h3>${ln("panel", "Wall panels")}${ln("roof", "Roof panels")}${ln("tubes", "M.S. tubes")}
     ${ln("labour", "Labour: fabrication, transport")}${ln("other", "Everything else")}${ln("mat", "Total", "b")}<div class="miss" id="qmiss"></div></div>
   <div class="card" id="qmisc"><h3>2. Misc items (labour), per sq ft</h3><div class="hint">Amount = rate per sq ft x the area chosen in 4 (floor or projected). Names and rates are saved.</div>
@@ -618,15 +708,12 @@ function drawQuote() {
   el.querySelectorAll("[data-mdel]").forEach(b => b.onclick = () => { store.misc.splice(+b.dataset.mdel, 1); recost(true); persistSoon(); });
   $("#addMisc").onclick = () => { store.misc.push({ name: "", rate: "" }); recost(true); persistSoon(); };
   $("#margin").oninput = e => { S.job.margin = e.target.value; changed(); };
-  el.querySelectorAll("[data-qt]").forEach(b => b.onclick = () => {
-    const k = b.dataset.qt;
-    if (Object.values(QTYPE_SUB).includes(S.pdf.sub)) S.pdf.sub = QTYPE_SUB[k];      // the PDF sub-line follows, unless you typed your own
-    S.job.qtype = k; persistSoon(); recost(true); drawPdf();
-  });
+  wireType();
   lockPrices(el);
   fillQuote();
 }
 function fillQuote() {
+  if ($("#qitems")) return fillItems();
   const q = C.quote, set = (k, v, h = "") => { const a = $("#q-" + k); if (a) { a.textContent = v; $("#qh-" + k).textContent = h; } };
   if (!$("#q-panel")) return;
   for (const k of ["panel", "roof", "tubes", "labour", "other"]) {
@@ -645,9 +732,55 @@ function fillQuote() {
   const pr = $("#p-rate"); if (pr) pr.placeholder = q.rate;
 }
 
+/* ---------- terms: a saved list per quotation type, untick for this quotation, or add one for this quotation only ---------- */
+let TEDIT = -1;                          // the saved term being edited
+function termsList() {
+  const cfg = store.quote_cfg, k = S.job.qtype || "both";
+  cfg.terms_by = cfg.terms_by || { both: [], mat: [], lab: [] };
+  return (cfg.terms_by[k] = cfg.terms_by[k] || []);
+}
+function termsSaved() {                  // the old program still reads the payment notes: keep them = the Full job list
+  const cfg = store.quote_cfg; cfg.notes = (cfg.terms_by.both || []).join("\n"); persistSoon();
+}
+function termsCard() {
+  const k = S.job.qtype || "both", L = termsList(), off = S.job.terms_off || [], add = S.job.terms_add || [];
+  return `<div class="card" id="tcard"><h3>Terms — ${esc(QTYPE_NAMES[k])}</h3><div class="hint">Saved for ${esc(QTYPE_NAMES[k])} quotations. Untick to leave one out of this quotation.</div>
+    ${L.map((t, i) => i === TEDIT ? `<div class="tm"><textarea rows="2" id="tEdit">${esc(t)}</textarea><button class="ed" data-tok="${i}">✓</button></div>`
+      : `<div class="tm"><input type="checkbox" data-toff="${i}"${off.includes(t) ? "" : " checked"}><span class="t${off.includes(t) ? " off" : ""}">${esc(t)}</span><button class="ed" data-ted="${i}" title="Change">✎</button><button class="ed" data-tdel="${i}" title="Delete (saved list)">✕</button></div>`).join("")}
+    ${L.length ? "" : `<div class="hint">No saved terms for this type yet.</div>`}
+    ${add.length ? `<div class="hint" style="margin-top:8px"><b>This quotation only</b></div>` : ""}
+    ${add.map((t, i) => `<div class="tm new"><textarea rows="2" data-tadd="${i}" placeholder="Type the term">${esc(t)}</textarea><button class="ed" data-tsave="${i}">Save as default</button><button class="ed" data-tadel="${i}">✕</button></div>`).join("")}
+    <div class="btns"><button class="btn alt sm" id="tAddJob">+ Add term for this quotation</button><button class="btn alt sm" id="tAddDef">+ Add default term</button></div></div>`;
+}
+function termsWire(el) {
+  const L = termsList(), redraw = () => { persistSoon(); const y = el.scrollTop; drawPdf(); el.scrollTop = y; };
+  S.job.terms_off = S.job.terms_off || []; S.job.terms_add = S.job.terms_add || [];
+  const off = S.job.terms_off, add = S.job.terms_add;
+  el.querySelectorAll("[data-toff]").forEach(c => c.onchange = () => {
+    const t = L[+c.dataset.toff], j = off.indexOf(t);
+    if (c.checked && j >= 0) off.splice(j, 1); else if (!c.checked && j < 0) off.push(t);
+    redraw();
+  });
+  el.querySelectorAll("[data-ted]").forEach(b => b.onclick = () => { TEDIT = +b.dataset.ted; redraw(); const e = $("#tEdit"); if (e) e.focus(); });
+  el.querySelectorAll("[data-tok]").forEach(b => b.onclick = () => {
+    const v = $("#tEdit").value.trim(); if (v) L[TEDIT] = v; else L.splice(TEDIT, 1);
+    TEDIT = -1; termsSaved(); redraw();
+  });
+  el.querySelectorAll("[data-tdel]").forEach(b => b.onclick = () => { L.splice(+b.dataset.tdel, 1); TEDIT = -1; termsSaved(); redraw(); });
+  el.querySelectorAll("[data-tadd]").forEach(i => i.oninput = () => { add[+i.dataset.tadd] = i.value; persistSoon(); });
+  el.querySelectorAll("[data-tadel]").forEach(b => b.onclick = () => { add.splice(+b.dataset.tadel, 1); redraw(); });
+  el.querySelectorAll("[data-tsave]").forEach(b => b.onclick = () => {
+    const i = +b.dataset.tsave, v = String(add[i] || "").trim();
+    if (!v) return toast("Type the term first");
+    L.push(v); add.splice(i, 1); termsSaved(); redraw(); toast("Saved for " + QTYPE_NAMES[S.job.qtype || "both"] + " quotations");
+  });
+  $("#tAddJob").onclick = () => { add.push(""); redraw(); const t = el.querySelector(`[data-tadd="${add.length - 1}"]`); if (t) t.focus(); };
+  $("#tAddDef").onclick = () => { L.push(""); TEDIT = L.length - 1; redraw(); const e = $("#tEdit"); if (e) e.focus(); };
+}
+
 /* ---------- PDF tab ---------- */
 function drawPdf() {
-  const el = $("#tab-pdf"), P = S.pdf, cfg = store.quote_cfg;
+  const el = $("#tab-pdf"), P = S.pdf, cfg = store.quote_cfg, mat = S.job.qtype === "mat";
   const room = !!(R && R.ok);              // no room: a quotation of typed lines only; line 1, material list and drawings wait for the room
   const off = room ? "" : " disabled";
   const jf = (k, lab, ph = "") => `<div class="f wide"><label>${lab}</label><input data-p="${k}" value="${esc(P[k])}" placeholder="${esc(ph)}"></div>`;
@@ -661,13 +794,14 @@ function drawPdf() {
     <div class="hint">Costs, margin, misc items and material rates are never printed.</div></div>
   <div id="qpart">
   ${room ? "" : `<div class="err warnq"><b>Room details missing.</b> The room line (area x rate), material list and drawings are left out. You can still make a quotation from the extra lines below, or fill in the Room tab first.</div>`}
-  <div class="card"><h3>Price</h3>
+  ${mat ? `<div class="card"><h3>Price</h3><div class="f"><label>Items total<small class="hint" style="display:block">Material only: the items from the Quote tab</small></label><b>${esc(C.quote.items_total || "0")}</b></div>
+    <div class="hint">${matItems().length} item(s). Add or change them on the Quote tab.</div></div>` : `<div class="card"><h3>Price</h3>
     <label class="chk${off ? " dim" : ""}"><input type="checkbox" id="p-room" ${P.room_line && room ? "checked" : ""}${off}>Room line on the quotation (line 1: area x rate, with the room points)</label>
     <div class="hint">${room ? "Untick to quote only the extra lines you type below." : "Enter the room details to add the room line."}</div>
     ${room ? `<div id="rpart">
     <div class="f"><label>${esc(C.quote.area_label)} (sq ft)</label><b>${esc(C.quote.area)}</b></div>
     <div class="f"><label>Rate per sq ft<small class="hint" style="display:block">blank = from the Quote tab</small></label><input class="y" id="p-rate" inputmode="decimal" value="${esc(P.rate)}" placeholder="${esc(C.quote.rate)}"></div>
-    <div class="f"><label>Estimated total</label><b id="p-est"></b></div></div>` : ""}</div>
+    <div class="f"><label>Estimated total</label><b id="p-est"></b></div></div>` : ""}</div>`}
   <div class="card"><h3>This job</h3>${jf("to", "To")}${jf("att", "Att")}${jf("project", "Project")}${jf("date", "Date", today)}
     ${room ? `<div class="rpart2">${jf("heading", "Line 1 heading", R.heading)}${jf("sub", "Line 1 sub-line")}</div>` : ""}</div>
   ${room ? `<div class="card rpart2"><h3>Room points</h3><div class="hint">Untick to leave a point out. White = worked out for this job; yellow = your spec (saved).</div>
@@ -678,7 +812,8 @@ function drawPdf() {
       <div class="row2" style="margin-top:4px"><div class="mini"><label>Sqft</label><input data-x="${i}" data-j="1" inputmode="decimal" value="${esc(x[1])}"></div>
       <div class="mini"><label>Rate</label><input data-x="${i}" data-j="2" inputmode="decimal" value="${esc(x[2])}"></div></div></div>`).join("")}
     <button class="btn alt sm" id="addX">+ Add line</button></div>
-  <div class="card"><h3>Terms (saved)</h3>${ct("notes", "Payment notes (one per line)")}${ct("validity", "Validity")}${ct("completion", "Completion time")}
+  ${termsCard()}
+  <div class="card"><h3>Terms for all types (saved)</h3>${ct("validity", "Validity")}${ct("completion", "Completion time")}
     ${ct("exclusions", "Exclusions")}${ct("tax", "Tax / GST")}${ct("bank", "Bank details")}</div>
   <div class="card"><h3>Prepared by and company (saved)</h3>${cf("prep_name", "Name")}${cf("prep_desig", "Designation")}${cf("prep_mob", "Mobile", "tel")}
     ${cf("phone", "Company phone", "tel")}${cf("email", "Company email", "email")}</div>
@@ -686,11 +821,12 @@ function drawPdf() {
   <div class="btns"><button class="btn" id="savePdf">Save PDF</button><button class="btn alt" id="sharePdf">Share (WhatsApp…)</button></div>`;
   const onQ = () => {
     $("#qpart").style.display = P.quote ? "" : "none";
-    const r = room && P.room_line !== false;
+    const r = room && P.room_line !== false && !mat;
     if ($("#rpart")) $("#rpart").style.display = r ? "" : "none";
     el.querySelectorAll(".rpart2").forEach(x => x.style.display = r ? "" : "none");
   };
-  $("#p-room").onchange = e => { P.room_line = e.target.checked; onQ(); persistSoon(); };
+  termsWire(el);
+  if ($("#p-room")) $("#p-room").onchange = e => { P.room_line = e.target.checked; onQ(); persistSoon(); };
   $("#addX").onclick = () => { P.extra.push(["", "", ""]); persistSoon(); const y = $("#tab-pdf").scrollTop; drawPdf(); $("#tab-pdf").scrollTop = y; };
   $("#p-quote").onchange = e => { P.quote = e.target.checked; onQ(); persistSoon(); };
   $("#p-materials").onchange = e => { P.materials = e.target.checked; persistSoon(); };
@@ -727,7 +863,7 @@ function makePdf(share) {
       b64 = API.make_pdf(JSON.stringify({ quote: P.quote, materials: room && P.materials, drawings: room && P.drawings, room_line: room && P.room_line !== false,
         rate: P.rate.trim() || (room ? String(C.quote.rate_num) : ""),
         to: P.to, att: P.att, project: P.project, date: P.date, heading: P.heading.trim() || (room ? R.heading : ""), sub: P.sub,
-        points: pts, extra: P.extra, cfg }));
+        points: pts, extra: P.extra, cfg, qtype: S.job.qtype || "both", terms_off: S.job.terms_off || [], terms_add: S.job.terms_add || [] }));
     } catch (e) {
       const m = String(e).trim().split("\n").pop().replace(/^ValueError: /, "");
       toast(m, 4000); return null;
