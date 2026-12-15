@@ -77,6 +77,16 @@ def alert(msg):
 OLD_PROGRAM = "EPS Calc (old program).pyw"
 
 
+def saved_theme():
+    """Appearance setting from data/eps_settings.json: Auto, Light or Dark ("" when not set)."""
+    try:
+        with open(os.path.join(DATA_DIR, "eps_settings.json"), encoding="utf-8") as f:
+            t = json.load(f).get("theme", "")
+        return t if t in ("Auto", "Light", "Dark") else ""
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
 def move_old_files():
     """Before version 24 the files sat next to the program; they now live in data/. Files copied there by hand
     (from an older EPS Calc folder) are moved in on the next start, unless data/ already has that file."""
@@ -215,7 +225,10 @@ class Handler(BaseHTTPRequestHandler):
         if not full.startswith(WWW + os.sep) or not os.path.isfile(full):
             return self._send(404, "not found")
         with open(full, "rb") as f:
-            self._send(200, f.read(), TYPES.get(os.path.splitext(full)[1].lower(), "application/octet-stream"))
+            body = f.read()
+        if path == "/index.html":                  # the first screen follows the Appearance setting straight away
+            body = body.replace(b'<meta name="eps-theme" content="">', f'<meta name="eps-theme" content="{saved_theme()}">'.encode())
+        self._send(200, body, TYPES.get(os.path.splitext(full)[1].lower(), "application/octet-stream"))
 
     def do_POST(self):
         if not self._local():

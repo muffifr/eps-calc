@@ -53,6 +53,7 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(0xff1b5e86);
         web = new WebView(this);
         setContentView(web);
+        if (night()) { getWindow().setStatusBarColor(0xff123f5c); web.setBackgroundColor(0xff12171d); }   // no white flash before the page
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -93,6 +94,11 @@ public class MainActivity extends Activity {
         web.addJavascriptInterface(new Bridge(), "Android");
         if (b != null) web.restoreState(b);
         else web.loadUrl("https://" + HOST + "/index.html");
+    }
+
+    boolean night() {
+        int m = getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+        return m == android.content.res.Configuration.UI_MODE_NIGHT_YES;
     }
 
     @Override
@@ -277,9 +283,16 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void setDark(final boolean dark) {   // status bar colour follows the app's light / dark look
+            runOnUiThread(new Runnable() { public void run() {
+                getWindow().setStatusBarColor(dark ? 0xff123f5c : 0xff1b5e86);
+                web.setBackgroundColor(dark ? 0xff12171d : 0xffffffff);
+            } });
+        }
+
+        @JavascriptInterface
         public boolean isNight() {           // the phone's dark theme setting, for Appearance: Auto
-            int m = getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
-            return m == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+            return night();
         }
 
         @JavascriptInterface

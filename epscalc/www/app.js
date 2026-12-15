@@ -133,6 +133,7 @@ function applyTheme() {
   const t = SET.theme || "Auto", dark = t === "Dark" || (t === "Auto" && sysDark());
   document.documentElement.classList.toggle("dark", dark);
   const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = dark ? "#123f5c" : "#1b5e86";
+  try { if (A && A.setDark) A.setDark(dark); } catch (e) { /* older app */ }
   const b = document.getElementById("themeBtn");
   if (b) { b.textContent = { Auto: "\u25D0 Auto", Light: "\u2600 Light", Dark: "\u263E Dark" }[t] || t;
            b.title = `Appearance: ${t}. Click for ${THEMES[(THEMES.indexOf(t) + 1) % 3]}.`; }

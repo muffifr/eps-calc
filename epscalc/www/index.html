@@ -5,6 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <title>AAES</title>
 <link rel="stylesheet" href="app.css">
+<meta name="eps-theme" content="">
+<script>/* dark first screen: the Appearance setting is applied before the calculator has loaded */
+(function () { try {
+  var m = document.querySelector('meta[name="eps-theme"]'), t = (m && m.content) || "", n = false;   /* laptop: the program fills in the setting */
+  if (!t) { try { t = JSON.parse(localStorage.getItem("eps_settings") || "{}").theme || ""; } catch (e) {} }
+  t = t || "Auto";
+  try { n = !!(window.Android && Android.isNight && Android.isNight()); } catch (e) {}
+  if (!n && window.matchMedia) n = matchMedia("(prefers-color-scheme: dark)").matches;
+  var d = t === "Dark" || (t === "Auto" && n);
+  if (d) document.documentElement.classList.add("dark");
+  try { if (window.Android && Android.setDark) Android.setDark(d); } catch (e) {}
+} catch (e) {} })();</script>
 </head>
 <body>
 <header id="top">

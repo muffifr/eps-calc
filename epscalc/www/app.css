@@ -378,3 +378,4 @@ html.dark .tm.new { background: #3a3315; border-color: #8a7330; }
 .desk #tab-quote #qitems { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
 .desk #tab-quote #qitems > h3, .desk #tab-quote #qitems > .hint, .desk #tab-quote #qitems > .btns, .desk #tab-quote #qitems > .q,
 .desk #tab-quote #qitems > .miss { grid-column: 1 / -1; }
+html.dark #splash img { border-radius: 24px; }
