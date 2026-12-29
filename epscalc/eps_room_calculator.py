@@ -1066,7 +1066,7 @@ def compute(p):
     R.append(("row", "Ridge caps", f"{ridge_caps}", "sheets / 2" if gable else "none on a single slope"))
     R.append(("row", "Crest caps", f"{crest}", f"{sheets} sheets x {4 if gable else 8} + {m * 100:g}%"))
     R.append(("row", "Roof screws", f"{screws}", f"{8 + 2 * mid} per sheet x {sheets} sheets + {m * 100:g}%"))
-    R.append(("row", f"End channel {t:g} in (10 ft lengths)", f"{end_len} lengths = {end_len * 10} ft",
+    R.append(("row", f"End channel {tr:g} in (10 ft lengths)", f"{end_len} lengths = {end_len * 10} ft",
               f"roof perimeter {perim:.1f} ft + 10%"))
     if p["gutter"]:
         R.append(("row", "Rain gutter (10 ft lengths)", f"{gutter_len} lengths = {gutter_len * 10} ft",
@@ -1197,7 +1197,7 @@ def compute(p):
                 sum(o["w"] * o["h"] for _, o in its))
     add("Fabrication Charges", "ft²", "exact", f"floor {fmt(L)} x {fmt(S)}", L * S)
     add("Screws", "units", "exact", f"{8 + 2 * mid} per sheet + {m * 100:g}%", screws)
-    add(f"End Channel {t:g} in", "ft", "exact", f"roof edge {perim:.1f} ft + 10%, 10 ft lengths", end_len * 10)
+    add(f"End Channel {tr:g} in", "ft", "exact", f"roof edge {perim:.1f} ft + 10%, 10 ft lengths", end_len * 10)
     add("Plastic Cap", "units", "exact", f"{4 if gable else 8} per sheet + {m * 100:g}%", crest)
     add("Anchor Bolts", "units", "exact", f"{ncols} columns x 4 + {m * 100:g}%", anchors)
     add("Transport", "units", "exact", "amount typed for this job", 1)
