@@ -323,6 +323,47 @@ def find_edge():
     return None
 
 
+SHORTCUT_MARK = os.path.join(DATA_DIR, "eps_shortcut.txt")
+
+
+def start_menu_shortcut():
+    """Windows: put an "AAES" shortcut (AAES logo) in the Start menu, so the app can be found and pinned.
+    Made again only when it is missing or the folder moved. Problems are only logged."""
+    if os.name != "nt":
+        return
+    try:
+        progs = os.path.join(os.environ["APPDATA"], "Microsoft", "Windows", "Start Menu", "Programs")
+        lnk = os.path.join(progs, "AAES.lnk")
+        exe = sys.executable
+        if exe.lower().endswith("python.exe") and os.path.isfile(exe[:-10] + "pythonw.exe"):
+            exe = exe[:-10] + "pythonw.exe"
+        pyw = os.path.join(ROOT, "EPS Calc.pyw")
+        ico = os.path.join(HERE, "aaes.ico")
+        want = "|".join((lnk, exe, pyw, ico))
+        try:
+            with open(SHORTCUT_MARK, encoding="utf-8") as f:
+                if f.read() == want and os.path.isfile(lnk):
+                    return
+        except OSError:
+            pass
+        ps = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:AAES_LNK);"
+              "$s.TargetPath=$env:AAES_EXE;$s.Arguments='\"'+$env:AAES_PYW+'\"';"
+              "$s.WorkingDirectory=$env:AAES_DIR;$s.IconLocation=$env:AAES_ICO+',0';"
+              "$s.Description='AAES - EPS panel room calculator';$s.Save()")
+        env = dict(os.environ, AAES_LNK=lnk, AAES_EXE=exe, AAES_PYW=pyw, AAES_DIR=ROOT, AAES_ICO=ico)
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                            "-Command", ps], env=env, capture_output=True, text=True, timeout=60,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if r.returncode == 0 and os.path.isfile(lnk):
+            with open(SHORTCUT_MARK, "w", encoding="utf-8") as f:
+                f.write(want)
+            log("Start menu shortcut AAES made")
+        else:
+            log(f"Start menu shortcut not made: {(r.stderr or r.stdout).strip()[:300]}")
+    except Exception as e:
+        log(f"Start menu shortcut not made: {e}")
+
+
 def open_window(port):
     url = f"http://127.0.0.1:{port}/index.html?desk=1"
     edge = find_edge()
@@ -407,6 +448,8 @@ def main(argv=None):
         pass
     STATE["seen"] = time.time()
     threading.Thread(target=watch, args=(server, restarted, no_window), daemon=True).start()
+    if not no_window:
+        threading.Thread(target=start_menu_shortcut, daemon=True).start()
     if no_window:
         print(PORT, flush=True)
     elif not restarted:
