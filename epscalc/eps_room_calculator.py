@@ -542,6 +542,8 @@ def lay_panels(width, lines, h, tag, carry, store=None):
 # The calculation
 # ----------------------------------------------------------------------------
 def compute(p):
+    if p.get("job") == "drywall":
+        return compute_drywall(p)
     notes = []
     S, gable = p["span"], p["gable"]
     eave, ridge, m = p["eave"], p["ridge"], p["margin"]
@@ -2563,6 +2565,141 @@ def _pdf_str(t):
     return b.replace(b"\\", b"\\\\").replace(b"(", b"\\(").replace(b")", b"\\)").decode("latin-1")
 
 
+# ----------------------------------------------------------------------------
+# Drywall job: C channel studs 16 in apart (an 8 x 4 ft sheet rests on 4 of them), U channel top and bottom
+DW_SPACING = 16.0                 # in, C channel centres
+DW_SHEET_W, DW_SHEET_H = 4.0, 8.0  # ft, sheet stood upright
+DW_STOCK = 10.0                   # ft, channel length bought
+DW_BOARD = "Gypsum Board 8x4"
+DW_C, DW_U = "Drywall C Channel", "Drywall U Channel"
+DW_SIDES = ["Both sides", "One side"]
+
+
+def dw_studs(length_ft):
+    """C channel positions (in from the wall start): every 16 in, plus one at the end of the wall."""
+    w = length_ft * 12
+    xs = [k * DW_SPACING for k in range(int(math.floor(w / DW_SPACING + 1e-9)) + 1)]
+    if w - xs[-1] > 1e-6:
+        xs.append(w)
+    return xs
+
+
+def compute_drywall(p):
+    walls = [float(x) for x in p.get("walls") or []]
+    if not walls:
+        raise ValueError("Type the wall lengths (ft), e.g. 12, 10")
+    if any(w <= 0 for w in walls):
+        raise ValueError("Wall lengths must be greater than zero.")
+    H = float(p.get("h") or 0)
+    if H <= 0:
+        raise ValueError("Type the wall height.")
+    sides = 2 if p.get("sides", 2) == 2 else 1
+    board = (p.get("board") or DW_BOARD).strip() or DW_BOARD
+    stock = DW_STOCK
+    notes, rows, elev = [], [], []
+    tot_len = sum(walls)
+    rows_h = int(math.ceil(H / DW_SHEET_H - 1e-9))         # sheets stacked up the wall
+    n_c = n_c_len = 0
+    sheets = 0
+    for i, L in enumerate(walls, 1):
+        xs = dw_studs(L)
+        cols = int(math.ceil(L / DW_SHEET_W - 1e-9))
+        per_side = cols * rows_h
+        sheets += per_side * sides
+        n_c += len(xs)
+        n_c_len += len(xs) * int(math.ceil(H / stock - 1e-9))   # a stud taller than one length is two lengths
+        elev.append(dict(n=i, L=L, studs=xs, cols=cols, per_side=per_side))
+    u_ft = 2 * tot_len                                     # top and bottom
+    u_len = int(math.ceil(u_ft / stock - 1e-9))
+    area = tot_len * H
+    if H > stock:
+        notes.append(f"Wall height {fmt(H)} is more than one {fmt(stock)} channel length: each C channel is two lengths joined.")
+    if rows_h > 1:
+        notes.append(f"Wall height {fmt(H)}: sheets in {rows_h} rows up the wall; the top row is cut to fit.")
+    for e in elev:
+        if (e["L"] * 12) % (DW_SHEET_W * 12) > 1e-6:
+            notes.append(f"Wall {e['n']} ({fmt(e['L'])}): the last sheet in each row is cut to width.")
+    notes.append(f"C channels {DW_SPACING:g} in apart: an {DW_SHEET_H:g}' x {DW_SHEET_W:g}' sheet rests on 4 of them "
+                 f"(both edges and two in between). Each wall has a C channel at both ends.")
+    notes.append("U channel at the top and the bottom of every wall holds the C channels.")
+    notes.append("Not counted: screws, joint tape and compound, doors and windows in the drywall. Add them from the product list.")
+    side_t = "both sides" if sides == 2 else "one side"
+    mats = [(board, "units", sheets, f"{sum(e['per_side'] for e in elev)} per side x {sides} ({side_t})"),
+            (DW_C, "ft", n_c_len * stock, f"{n_c} C channels {fmt(H)} high, {n_c_len} lengths of {fmt(stock)}"),
+            (DW_U, "ft", u_len * stock, f"top and bottom: {u_ft:g} ft, {u_len} lengths of {fmt(stock)}"),
+            ("Fabrication Charges", "ft²", cl(area), f"wall area {fmt(tot_len)} x {fmt(H)}"),
+            ("Transport", "units", 1, "amount typed for this job")]
+    rows.append(("head", "Drywall", "", ""))
+    rows.append(("row", "Walls", f"{len(walls)}", ", ".join(fmt(w) for w in walls) + f" = {fmt(tot_len)} long"))
+    rows.append(("row", "Height", fmt(H), f"sheets {rows_h} row(s) up the wall"))
+    rows.append(("row", "Wall area", f"{nice(round(area, 1)):,} ft²", f"{fmt(tot_len)} x {fmt(H)}, boarded {side_t}"))
+    rows.append(("row", board, f"{sheets} sheets", f"{DW_SHEET_W:g}' x {DW_SHEET_H:g}' upright"))
+    rows.append(("row", DW_C, f"{n_c} pcs", f"{DW_SPACING:g} in apart, {n_c_len} lengths of {fmt(stock)}"))
+    rows.append(("row", DW_U, f"{nice(u_ft)} ft", f"top and bottom, {u_len} lengths of {fmt(stock)}"))
+    install = [(f"{board}", sheets, "pcs", f"{side_t}")]
+    for e in elev:
+        install.append((f"Wall {e['n']}: {fmt(e['L'])} x {fmt(H)}", len(e["studs"]), "pcs",
+                        f"C channels; {e['per_side']} sheets per side"))
+    install.append((f"{DW_C}, {fmt(H)} long", n_c, "pcs", f"{n_c_len} lengths of {fmt(stock)}"))
+    install.append((f"{DW_U}", nice(u_ft), "ft", f"{u_len} lengths of {fmt(stock)}, top and bottom"))
+    layout = dict(kind="drywall", L=tot_len, S=H, ov=0.0, H=H, walls=walls, elev=elev, sides=sides, board=board,
+                  n_c=n_c, sheets=sheets, rows_h=rows_h, doors=[], windows=[], wall_types={}, area_mode="floor")
+    info = dict(kind="drywall")
+    return dict(rows=rows, notes=notes, layout=layout, info=info, csv=mats, install=install)
+
+
+def drywall_points(lay):
+    side_t = "both sides" if lay["sides"] == 2 else "one side"
+    return [("size", f"{len(lay['walls'])} wall(s), {fmt(lay['L'])} total length x {fmt(lay['H'])} high, "
+                     f"wall area {nice(round(lay['L'] * lay['H'], 1)):,} sq ft"),
+            ("walls", f"{lay['board']} on {side_t}, {DW_C} at {DW_SPACING:g} in centres, "
+                      f"{DW_U} at the top and bottom")]
+
+
+def draw_drywall(cv, lay):
+    """Every drywall wall, true scale: C channels, U channel top and bottom, sheet joints."""
+    sz = start_drawing(cv, lay)
+    if not sz:
+        return
+    W, H_ = sz
+    H = lay["H"]
+    side_t = "both sides" if lay["sides"] == 2 else "one side"
+    top_y = head(cv, "Drywall walls, true scale.",
+                 [f"C channels {DW_SPACING:g} in apart, U channel top and bottom, {lay['board']} "
+                  f"{DW_SHEET_W:g}' x {DW_SHEET_H:g}' upright, {side_t}."],
+                 [f"{len(lay['walls'])} wall(s), {lay['n_c']} C channels, {lay['sheets']} sheets"])
+    legend(cv, [("C channel", PAL["purlin"], "line"), ("U channel", PAL["column"], "line"),
+                ("Sheet 4' x 8'", "#f4f1ea", "box"), ("Cut sheet", "#f7e0c8", "box")])
+    els = lay["elev"]
+    gap, avail_h = 56, H_ - top_y - 40
+    wmax = max(e["L"] for e in els)
+    sc = min((W - 70) / wmax, (avail_h - gap * len(els)) / (H * len(els))) if els else 1
+    sc = max(sc, 0.5)
+    y = top_y + 18
+    for e in els:
+        L = e["L"]
+        x0 = 40
+        X = lambda f_: x0 + f_ * sc
+        Yb = y + H * sc
+        cv.create_text(x0, y - 4, anchor="sw", text=f"Wall {e['n']}: {fmt(L)} x {fmt(H)}, {len(e['studs'])} C channels, "
+                       f"{e['per_side']} sheets per side", font=F_TXT_B, fill=C_TITLE)
+        for k in range(e["cols"]):                   # sheets 4 ft wide, shaded in turn so each one shows
+            for r in range(lay["rows_h"]):
+                a, b = k * DW_SHEET_W, min((k + 1) * DW_SHEET_W, L)
+                lo, hi = r * DW_SHEET_H, min((r + 1) * DW_SHEET_H, H)
+                cut = b - a < DW_SHEET_W - 1e-6 or hi - lo < DW_SHEET_H - 1e-6
+                cv.create_rectangle(X(a), Yb - hi * sc, X(b), Yb - lo * sc, outline="#9a8f78",
+                                    fill="#f7e0c8" if cut else ("#f4f1ea" if (k + r) % 2 == 0 else "#e6dfcf"))
+        for xs in e["studs"]:
+            xx = X(xs / 12)
+            cv.create_line(xx, y + 2, xx, Yb - 2, fill=PAL["purlin"], width=2)
+        for yy in (y, Yb):
+            cv.create_line(X(0), yy, X(L), yy, fill=PAL["column"], width=3)
+        dim(cv, X(0), Yb + 22, X(L), Yb + 22, fmt(L))
+        dim(cv, X(0) - 14, y, X(0) - 14, Yb, fmt(H))
+        y = Yb + gap
+
+
 class PdfPage:
     def __init__(self, w=None, h=None):
         self.ops = []
@@ -4509,6 +4646,11 @@ class App(tk.Tk):
 
     def collect(self):
         g = self.v
+        if "job_kind" in g and str(g["job_kind"].get()).startswith("Drywall"):
+            return dict(job="drywall", walls=self.field("dw_walls", "Wall lengths", parse_list),
+                        h=self.field("dw_h", "Wall height"),
+                        sides=1 if str(g["dw_sides"].get() if "dw_sides" in g else "").startswith("One") else 2,
+                        board=str(g["dw_board"].get() if "dw_board" in g else "").strip() or DW_BOARD)
         ov_txt = g["overhang"].get().strip()
         try:
             spare = int(g["spare"].get() or 0)
@@ -4749,7 +4891,10 @@ class App(tk.Tk):
             opts = dict(opts, materials=False, drawings=False, price=False, room_line=False)
         today = datetime.date.today().strftime("%d %b %Y")
         sub = today
-        if p:
+        dry = bool(p) and p.get("job") == "drywall"
+        if dry:
+            sub = (f"Drywall: {len(lay['walls'])} wall(s), {fmt(lay['L'])} long in all, {fmt(lay['H'])} high.   {today}")
+        elif p:
             roof = "Gable" if p["gable"] else "Single slope"
             sub = (f"{fmt(p['span'])} span x {fmt(p['length'])} long, {roof}, eave {fmt(p['eave'])}, ridge {fmt(p['ridge'])}, "
                    f"{p['thick']:g} in panels.   {today}")
@@ -4856,7 +5001,15 @@ class App(tk.Tk):
             cv.sc_cap = cap
             fn(cv)
             return cv
-        if opts["drawings"]:
+        if opts["drawings"] and dry:
+            cv = canvas(lambda c: draw_drywall(c, lay), avail_h / sc)
+            try:
+                pg = PdfPage()
+                CanvasToPdf(cv, pg, PAGE_M, PAGE_M + 18, sc).run()
+            finally:
+                cv.destroy()
+            pages.append(("Drywall walls", pg))
+        elif opts["drawings"]:
             plans = [lambda c: draw_plan(c, lay), lambda c: draw_roof(c, lay), lambda c: draw_roofpanels(c, lay)]
             h3 = avail_h / 3 / sc
             first = [canvas(fn, h3) for fn in plans]
@@ -4903,7 +5056,7 @@ class App(tk.Tk):
             if title == "Quotation":
                 continue
             page_frame(pg, f"{COMPANY['name']} - {title}", sub, n, len(pages))
-        write_pdf(path, [pg for _, pg in pages], title=f"EPS room {p['span']:g} x {p['length']:g}" if p else "Quotation")
+        write_pdf(path, [pg for _, pg in pages], title=("Drywall" if dry else f"EPS room {p['span']:g} x {p['length']:g}") if p else "Quotation")
 
 
 # ----------------------------------------------------------------------------

@@ -213,6 +213,10 @@ function fSel(key, label, opts) {
 function fChk(key, label) {
   return `<label class="chk"><input type="checkbox" data-k="${key}" ${S.fields[key] ? "checked" : ""}>${label}</label>`;
 }
+const DRY = () => String(S.fields && S.fields.job_kind || "").startsWith("Drywall");
+function jobVis() {                       // drywall: only the job type and drywall sections
+  const t = $("#tab-room"); if (t) t.classList.toggle("dry", DRY());
+}
 function restVis() {                      // "carries the truss" boxes only for a front or back brick wall
   const box = $("#restBox"); if (!box) return;
   const brick = k => String(S.fields["w_" + k] || "").startsWith("Existing");
@@ -226,6 +230,13 @@ function restVis() {                      // "carries the truss" boxes only for 
 function buildRoom() {
   const W = D.wall_types;
   $("#tab-room").innerHTML = `${DESK ? "" : `<label class="chk minisw"><input type="checkbox" id="miniOn" ${SET.minis ? "checked" : ""}>Drawing at the top (follows the section you are in)</label><div class="cmini pinmini" data-mini="pin"></div>`}<div class="rin"><div class="rcol">
+  <div class="card" data-card="job"><h3>Job type</h3>${fSel("job_kind", "This job is", D.job_kinds || ["EPS panel room", "Drywall"])}<div class="hint">Drywall: C channels 16 in apart (an 8' x 4' sheet rests on 4), U channel top and bottom.</div></div>
+  <div class="card" data-card="dw"><h3>Drywall</h3>
+    ${fIn("dw_walls", "Wall lengths (ft)", LEN, "One length per wall, comma separated. Examples: 12, 10 &nbsp; 8'6, 14")}
+    ${fIn("dw_h", "Wall height", LEN, "Examples: 8 &nbsp; 9'6")}
+    ${fSel("dw_sides", "Boarded", D.dw_sides || ["Both sides", "One side"])}
+    ${fIn("dw_board", "Board (name on the Rates page)", "text", "8' x 4' sheet. Default: Gypsum Board 8x4")}
+  </div>
   <div class="card" data-card="size"><h3>Size and roof</h3>${MINI("size")}
     ${fIn("span", "Span (ft)")}${fIn("length", "Length (ft)")}
     ${fSel("roof", "Roof type", ["Gable", "Single slope"])}
@@ -288,9 +299,9 @@ function buildRoom() {
   }));
   $("#tab-room").querySelectorAll("[data-k]").forEach(el => {
     const ev = el.type === "checkbox" || el.tagName === "SELECT" ? "change" : "input";
-    el.addEventListener(ev, () => { S.fields[el.dataset.k] = el.type === "checkbox" ? el.checked : el.value; restVis(); recalcSoon(); });
+    el.addEventListener(ev, () => { S.fields[el.dataset.k] = el.type === "checkbox" ? el.checked : el.value; restVis(); jobVis(); recalcSoon(); });
   });
-  restVis();
+  restVis(); jobVis();
   $("#addDoor").onclick = () => { S.doors.push([...D.new_door]); drawOpenings(); recalcSoon(); };
   $("#addWin").onclick = () => { S.windows.push([...D.new_window]); drawOpenings(); recalcSoon(); };
   $("#clearAll").onclick = clearAll;
@@ -379,11 +390,13 @@ function planFoc(t) {                      // the floor plan, whole room, with t
   return p;
 }
 function focOf(el) {
+  if (DRY()) return null;
   if (el.dataset.o) return openingFoc(el.dataset.o, +el.dataset.i);
   const k = el.dataset.k || el.dataset.combo || (el.closest("[id^=o-]") || {}).id?.slice(2);
   return FIELD_FOC[k] || null;
 }
 function cardFoc(card) {
+  if (DRY()) return T(0, null, null, "Drywall walls");
   if (CARDFOC[card]) return CARDFOC[card];
   if (card === "doors") return S.doors.length ? openingFoc("doors", 0) : T(4, null, null, "Long walls");
   if (card === "wins") return S.windows.length ? openingFoc("windows", 0) : T(4, null, null, "Long walls");
@@ -513,12 +526,14 @@ function flushPend() {                                         // run the waitin
 }
 function recalc() {
   R = JSON.parse(API.calc(JSON.stringify({ fields: S.fields, doors: S.doors, windows: S.windows, area_mode: store.quote_cfg.area_mode })));
+  NPAGES = R.ok && R.npages ? R.npages : 6; dPage %= NPAGES;
+  const au = R.ok && R.auto || {};
   $("#ridgeHint").textContent = R.ok ? R.hint : "";
   $("#trussHint").textContent = R.ok ? R.thint : "";
-  $("#f-ridge").placeholder = R.ok ? R.auto.ridge : "";
-  $("#f-overhang").placeholder = R.ok ? R.auto.overhang : "";
-  $("#f-roof_len").placeholder = R.ok && !String(S.fields.roof_len || "").trim() ? R.auto.roof_len : "";
-  $("#sum").textContent = R.ok ? `${R.name.replace("EPS room ", "")} · ${R.area.toLocaleString("en-US", { maximumFractionDigits: 2 })} sq ft` : "Room not complete";
+  $("#f-ridge").placeholder = au.ridge || "";
+  $("#f-overhang").placeholder = au.overhang || "";
+  $("#f-roof_len").placeholder = !String(S.fields.roof_len || "").trim() ? au.roof_len || "" : "";
+  $("#sum").textContent = R.ok ? `${R.name.replace("EPS room ", "")} · ${R.area.toLocaleString("en-US", { maximumFractionDigits: 2 })} sq ft` : (DRY() ? "Drywall not complete" : "Room not complete");
   drawMaterials();
   dCache = {};
   if (document.body.classList.contains("drawing")) drawPage();
@@ -1299,7 +1314,7 @@ function invoiceSheet(fromSync) {
 document.addEventListener("visibilitychange", () => { if (document.hidden && API) persist(); });
 /* ---------- Drawings tab: one page at a time; swipe or buttons; pinch, + - to zoom ---------- */
 let dPage = 0, dZoom = 1, dCache = {};
-const NPAGES = 6;
+let NPAGES = 6;
 function drawPage() {
   const pic = $("#dpic");
   if (!R || !R.ok) { $("#dTitle").textContent = "Drawings"; pic.innerHTML = `<div class="err" style="margin:10px">${esc(R ? R.error : "")}</div>`; return; }
@@ -1582,7 +1597,7 @@ document.addEventListener("focusout", e => {
 
 /* ---------- v24.0.8: small sums in number boxes (12.5*4+3, (10+2)/2, 10'6 + 2'3) and a tidy format when you leave a box ----------
    Lengths 9'-3", inches 3", tube walls 1.5 mm, money and quantities 125,000. A box that cannot be read is left as typed. */
-const BOX_KIND = { span: "ft", length: "ft", eave: "ft", ridge: "ft", overhang: "ft", roof_len: "ft", bays: "ftlist", parts: "ftlist",
+const BOX_KIND = { span: "ft", length: "ft", eave: "ft", ridge: "ft", overhang: "ft", roof_len: "ft", bays: "ftlist", parts: "ftlist", dw_walls: "ftlist", dw_h: "ft",
   thick: "in", thick_p: "in", thick_r: "in", joint: "in", purlin_ch: "in", col_mm: "mm", purlin_mm: "mm", brace_mm: "mm", truss_mm: "mm", spare: "int" };
 function boxKind(el) {
   if (!el || el.tagName !== "INPUT" || el.type === "password" || el.type === "checkbox") return null;

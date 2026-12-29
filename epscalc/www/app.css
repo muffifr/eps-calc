@@ -390,3 +390,7 @@ html.dark #splash img { border-radius: 24px; }
 #pview .pvbtns { margin: 0; padding: 10px 12px 14px; background: #f2f5f9; }
 html.dark #pview { background: #0b0f14; }
 html.dark #pview .pvbtns { background: #12171d; }
+
+/* drywall job: only the job type and drywall sections on the Room tab */
+#tab-room:not(.dry) [data-card="dw"] { display: none; }
+#tab-room.dry [data-card]:not([data-card="job"]):not([data-card="dw"]) { display: none; }

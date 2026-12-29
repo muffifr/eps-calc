@@ -48,6 +48,7 @@ def defaults():
              purlin_tube="3x1.5", purlin_type="Tube", purlin_ch="3", col_mm="1.5", purlin_mm="1.5", brace_mm="1.5",
              w_front=E.WALL_TYPES[0], w_back=E.WALL_TYPES[0], w_left=E.WALL_TYPES[0], w_right=E.WALL_TYPES[0],
              rest_front=False, rest_back=False,
+             job_kind="EPS panel room", dw_walls="12, 10", dw_h="8'", dw_sides=E.DW_SIDES[0], dw_board=E.DW_BOARD,
              bays="14, 10, 10", parts="14", purlin="Full length", extra_eave=True, gutter=True, carry=True,
              margin="5%", spare="1")
     return json.dumps(dict(fields=f, doors=[list(d) for d in E.DEF_DOORS], windows=[list(w) for w in E.DEF_WINDOWS],
@@ -55,6 +56,7 @@ def defaults():
                            tube_sizes=E.TUBE_SIZES, door_types=E.DOOR_TYPES, win_types=E.WIN_TYPES, hinges=E.HINGES, swings=E.SWINGS,
                            quote_cfg=E.QUOTE_CFG, quote_points=E.QUOTE_POINTS, version=E.VERSION_TXT, version_full=E.APP_VERSION,
                            margin=E.QUOTE_MARGIN, round_to=E.QUOTE_ROUND, kg_rate=E.PIPE_RATE_KG,
+                           job_kinds=["EPS panel room", "Drywall"], dw_sides=E.DW_SIDES,
                            ss_types=E.SS_TRUSS_TYPES, pc_webs=E.PC_WEBS, area_modes=E.AREA_MODES))
 
 
@@ -79,6 +81,15 @@ def calc(js):
         return json.dumps(dict(ok=False, error="Enter the room details." if cleared else str(e)))
     lay = res["layout"]
     LAST.update(p=p, res=res, layout=lay)
+    if lay.get("kind") == "drywall":
+        LAST["notes"] = list(res["notes"])
+        rows = [[k, it, q if isinstance(q, (int, float)) else str(q), how] for k, it, q, how in res["rows"]]
+        points = [[k, lab, txt, True] for (k, txt) in E.drywall_points(lay) for kk, lab in E.QUOTE_POINTS if kk == k]
+        return json.dumps(dict(ok=True, rows=rows, notes=LAST["notes"], hint="", thint="", kind="drywall", npages=1,
+                               items=[list(x) for x in res["csv"]], area=lay["L"] * lay["H"], L=lay["L"], S=lay["H"],
+                               heading=f"Drywall, {len(lay['walls'])} wall(s), {E.fmt(lay['L'])} x {E.fmt(lay['H'])} high",
+                               points=points, ridge_auto=False, auto={},
+                               name=f"Drywall {lay['L']:g}x{lay['H']:g} ft"))
     run = p["span"] / 2 if p["gable"] else p["span"]
     sug = max(3, math.floor(run * 12 / 10 / 3 + 0.5) * 3)
     i = res["info"]
@@ -513,6 +524,10 @@ DRAWINGS = ["Floor plan", "Roof framing", "Roof panels", "Cross section", "Long 
 
 def _height(i, lay):
     W = PHONE_W
+    if lay.get("kind") == "drywall":               # walls one above the other
+        n = len(lay["elev"])
+        sc = max(min((W - 70) / max(e["L"] for e in lay["elev"]), 26), 6)
+        return 140 + n * (lay["H"] * sc + 56) + 40
     if i < 3:                                      # plan views: as tall as the room needs
         r = (lay["S"] + 2 * lay["ov"]) / (lay["L"] + 2 * lay["ov"])
         return min(max(W - 180, 1) * r + 250, W * 1.8)
@@ -539,6 +554,10 @@ def drawing(i):
     lay = LAST.get("layout")
     if not lay:
         return json.dumps(["", ""])
+    if lay.get("kind") == "drywall":
+        cv = PC.PCanvas(PHONE_W, _height(0, lay))
+        E.draw_drywall(cv, lay)
+        return json.dumps(["Drywall walls", PC.SvgOut(cv).svg(), cv.marks])
     i %= len(DRAWINGS)
     fn = [lambda c: E.draw_plan(c, lay), lambda c: E.draw_roof(c, lay), lambda c: E.draw_roofpanels(c, lay),
           lambda c: E.draw_section(c, lay), lambda c: E.draw_elev(c, lay, "long"),
