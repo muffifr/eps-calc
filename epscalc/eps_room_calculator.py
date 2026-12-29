@@ -566,6 +566,8 @@ def compute(p):
         raise ValueError("Partition and roof thickness must be greater than zero.")
     wt = p.get("walls") or {k: "panel" for k in ("front", "back", "left", "right")}
     pan = {k: wt.get(k, "panel") == "panel" for k in ("front", "back", "left", "right")}
+    rest_in = p.get("rest") or {}                  # front/back brick wall carries the truss: no columns on that side
+    rest = {k: bool(rest_in.get(k)) and wt.get(k, "panel") == "brick" for k in ("front", "back")}
     no_walls = not any(pan.values())
     tt_user, mm_user = p.get("truss_tube"), p.get("truss_mm")         # None = Auto (the span rule)
     td, tw_ = tt_user or GABLE_TUBE[:2]
@@ -583,7 +585,11 @@ def compute(p):
     win_w = t if p["win_type"] == "U" else t + 1
     pvert_w = tp if vert_u else tp + 1           # partition vertical channel width (in)
     for k, lab in (("front", "Front"), ("back", "Back"), ("left", "Left"), ("right", "Right")):
-        if wt.get(k, "panel") == "brick":
+        if wt.get(k, "panel") == "brick" and rest.get(k):
+            notes.append(f"{lab} wall is an existing brick wall that carries the truss: no panels, channels or columns "
+                         f"on it; the truss ends rest on the wall top (keep it level at the eave height). "
+                         f"A corner column stays where a panel wall meets it.")
+        elif wt.get(k, "panel") == "brick":
             notes.append(f"{lab} wall is an existing brick wall: no panels or channels counted. Columns stay.")
         elif wt.get(k, "panel") == "open":
             notes.append(f"{lab} side is open (no wall): no panels or channels counted. Columns stay.")
@@ -885,8 +891,13 @@ def compute(p):
     lines = nbl + 1
     mids = nbs - 1                                 # middle columns across a wall longer than 15 ft
     mid_walls = 2 + len(pcol)                      # end walls + partitions on a column line
-    ncols = lines * 2 + mids * mid_walls
-    col_total = lines * (col_h(0) + col_h(S)) + mid_walls * sum(col_h(y) for y in ys[1:-1])
+    col_xs = {}                                    # column positions along the length, per long side
+    for k_ in ("front", "back"):
+        col_xs[k_] = ([x_ for i_, x_ in enumerate(bounds) if (i_ == 0 and pan["left"]) or (i_ == nbl and pan["right"])]
+                      if rest[k_] else list(bounds))
+    ncols = len(col_xs["front"]) + len(col_xs["back"]) + mids * mid_walls
+    col_total = (len(col_xs["front"]) * col_h(0) + len(col_xs["back"]) * col_h(S)
+                 + mid_walls * sum(col_h(y) for y in ys[1:-1]))
     n_truss = lines
     w_in = S * 12 - 2 * tube
     tube_t = f"{td:g}x{tw_:g} x {mm_tr:g} mm"
@@ -968,10 +979,17 @@ def compute(p):
     off_ = t / 12                                  # truss moved aside at a partition by one panel thickness
     trs_ = [b - off_ if any(abs(b - pp) < 0.01 for pp in pcol) else b for b in bounds]
     purlin_pcs = {}                                # truss to truss: cut length (in) -> pieces
+    # open side, truss to truss: the edge purlin sits on the column line, welded column to column
+    col_edge = {k_: t2t and wt.get(k_, "panel") == "open" and not rest[k_] for k_ in ("front", "back")}
+    n_cole = int(col_edge["front"] and front_real) + int(col_edge["back"] and back_real)
     if t2t:                                        # welded between the trusses: bay less the truss tube width
         for a_, b_ in zip(trs_[:-1], trs_[1:]):
             x_ = math.floor(((b_ - a_) * 12 - tw_) * 8 + 1e-6) / 8      # cut to fit: rounded down to 1/8 in
-            purlin_pcs[x_] = purlin_pcs.get(x_, 0) + purlins
+            if purlins - n_cole:
+                purlin_pcs[x_] = purlin_pcs.get(x_, 0) + purlins - n_cole
+        for a_, b_ in (zip(bounds[:-1], bounds[1:]) if n_cole else ()):
+            x_ = math.floor(((b_ - a_) * 12 - tube) * 8 + 1e-6) / 8     # column to column: bay less the column size
+            purlin_pcs[x_] = purlin_pcs.get(x_, 0) + n_cole
         purlin_len = sum(x_ * n_ for x_, n_ in purlin_pcs.items()) / 12 / max(purlins, 1)
     else:
         purlin_len = L - 0.5
@@ -993,6 +1011,10 @@ def compute(p):
         notes.append(f"Purlins truss to truss: the truss top is flush with the column top and touches the roof; purlins "
                      f"{pd:g}x{pw_:g} are welded between the trusses, top flush with the truss top, turned to the slope. "
                      f"Each piece = bay less the {tw_:g} in truss tube width. Truss tube {tube_t}, purlin tube {tube_p}.")
+    if n_cole:
+        sides_ = " and ".join(k_ for k_ in ("front", "back") if col_edge[k_] and (front_real if k_ == "front" else back_real))
+        notes.append(f"Open {sides_} side: the edge purlin sits on the column line, welded column to column, top flush "
+                     f"with the column top. Each piece = bay less the {tube:g} in column.")
     else:
         notes.append(f"Purlins {pd:g}x{pw_:g} turned to the roof slope: {pd:g} in square to the slope, "
                      f"{pd / math.cos(ang):.2f} in measured plumb, so the truss sits {pd / math.cos(ang):.2f} in below the column top. "
@@ -1075,7 +1097,7 @@ def compute(p):
     R.append(("row", "Base plates 6x6, 6 mm", f"{ncols}", "one per column"))
     R.append(("row", "Anchors", f"{anchors}", f"{ncols} x 4 + {m * 100:g}%"))
 
-    cols = [(b, 0.0) for b in bounds] + [(b, S) for b in bounds]
+    cols = [(b, 0.0) for b in col_xs["front"]] + [(b, S) for b in col_xs["back"]]
     for y in ys[1:-1]:
         cols += [(0.0, y), (L, y)] + [(pp, y) for pp in pcol]
     # ---- roof framing drawing: truss lines, purlin lines
@@ -1089,9 +1111,9 @@ def compute(p):
     if gable:
         pl += [(S / 2 - 0.125, "ridge"), (S / 2 + 0.125, "ridge")]
     if front_real:                                 # real edge purlins sit EDGE_OFF inside the wall line
-        pl.append((EDGE_OFF, "edge"))
-    if back_real:
-        pl.append((S - EDGE_OFF, "edge"))
+        pl.append((tube / 24, "colline") if col_edge["front"] else (EDGE_OFF, "edge"))
+    if back_real:                                  # ... or on the column line (open side, truss to truss)
+        pl.append((S - tube / 24, "colline") if col_edge["back"] else (S - EDGE_OFF, "edge"))
     # ---- roof sheet layout along the length (a cut end sheet needs 10 in over the end column)
     nfull = int(math.floor(roof_len / ROOF_SHEET + 1e-9))
     rem = roof_len - nfull * ROOF_SHEET
@@ -1128,7 +1150,7 @@ def compute(p):
             e["roof"] = dict(kind="end", pts=[(y * 12, Rh(y)) for y in xs_], tr=tr_v,
                              top=max(Rh(y) for y in xs_) + tr_v, ov=ov_in)
     layout = dict(L=L, S=S, bays=bays, ys=ys, parts=parts, ov=ov, bounds=bounds, cols=cols,
-                  hi_front=hi_front, hi_wall=hi_wall, lo_wall=lo_wall, purlin_c=pc_web, vert_u=vert_u, vert_w=vert_w,
+                  hi_front=hi_front, hi_wall=hi_wall, lo_wall=lo_wall, rest=rest, purlin_c=pc_web, vert_u=vert_u, vert_w=vert_w,
                   sec_purlins=[((S - y) if hi_front else y, k) for y, k in pl],
                   doors=doors_l, windows=wins_l, gable=gable,
                   t=t, tube=tube, trusses=trs, purlin_lines=pl, t2t=p.get("t2t", False),
@@ -1685,8 +1707,11 @@ def draw_roof(cv, lay):
     tr, tb = lay["trusses"], lay["tube"] / 12
     for x in tr:                                   # trusses across the span
         cv.create_line(X(x), Y(tb), X(x), Y(S - tb), fill=TRUSS_C, width=3)
-    for y, _ in lay["purlin_lines"]:               # purlins along the length, on top of the trusses
-        if lay["t2t"]:
+    for y, kind_ in lay["purlin_lines"]:           # purlins along the length, on top of the trusses
+        if kind_ == "colline":                     # open side: on the column line, column to column
+            for a, b in zip(lay["bounds"][:-1], lay["bounds"][1:]):
+                cv.create_line(X(a) + 3, Y(y), X(b) - 3, Y(y), fill=PURLIN_C, width=2)
+        elif lay["t2t"]:
             for a, b in zip(tr[:-1], tr[1:]):
                 cv.create_line(X(a) + 2, Y(y), X(b) - 2, Y(y), fill=PURLIN_C, width=2)
         else:
@@ -2154,14 +2179,23 @@ def draw_section(cv, lay):
         xx = X(-ov) - 10 + k * 8
         cv.create_line(xx, Y(0), xx - 6, Y(0) + 6, fill="#aaaaaa")
     t_in, wt = lay["t"], lay["wall_types"]
-    for x0_, wall in ((-t_in, lay.get("lo_wall", "front")), (S, lay.get("hi_wall", "back"))):
+    rest_ = lay.get("rest") or {}
+    lo_w, hi_w = lay.get("lo_wall", "front"), lay.get("hi_wall", "back")
+    for x0_, wall in ((-t_in, lo_w), (S, hi_w)):
         kind_w = wt.get(wall, "panel")
         if kind_w == "open":
+            continue
+        if rest_.get(wall):                        # brick wall carrying the truss: up to the column top, no column
+            a_, b_ = (-t_in, col) if x0_ < 0 else (S - col, S + t_in)
+            cv.create_polygon(X(a_), Y(0), X(b_), Y(0), X(b_), Y(R(b_)), X(a_), Y(R(a_)),
+                              fill="#e3b9a9", outline=PAL["brick"])
             continue
         hh = R(max(0, min(S, x0_))) - pdv
         cv.create_rectangle(X(x0_), Y(0), X(x0_ + t_in), Y(hh), fill=PAL["panel"] if kind_w == "panel" else "#e3b9a9",
                             outline=PAL["panel_o"] if kind_w == "panel" else PAL["brick"])
-    for x0_ in (0, S - col):
+    for x0_, wall in ((0, lo_w), (S - col, hi_w)):
+        if rest_.get(wall):
+            continue
         cv.create_polygon(X(x0_), Y(0), X(x0_ + col), Y(0), X(x0_ + col), Y(R(x0_ + col)), X(x0_), Y(R(x0_)),
                           fill=PAL["column"], outline=PAL["column_o"])
     hb = R(col) - drop - top0                                   # height of the truss underside at the column face
@@ -4289,6 +4323,9 @@ class App(tk.Tk):
         r += 1
         for key, lab in (("w_front", "Front wall"), ("w_back", "Back wall"), ("w_left", "Left wall"), ("w_right", "Right wall")):
             r = self.combo(left, r, lab, key, WALL_TYPES, WALL_TYPES[0])
+        for k in ("front", "back"):
+            self.chk(left, r, f"{k.title()} brick wall carries the truss (no columns)", "rest_" + k, False)
+            r += 1
         r = self.entry(left, r, "Bay lengths along length", "bays", "14, 10, 10", "Comma separated. Blank = equal bays of 15 ft or less")
         r = self.entry(left, r, "Partition positions (ft)", "parts", "14", "Distance from the left end. Comma separated. Blank = none")
         ttk.Label(left, text="Doors", font=("Segoe UI", 10, "bold")).grid(row=r, column=0, columnspan=2, sticky="w", pady=(8, 0))
@@ -4514,6 +4551,7 @@ class App(tk.Tk):
             walls={k: ("panel" if g["w_" + k].get().startswith("Panel") else
                        "brick" if g["w_" + k].get().startswith("Existing") else "open")
                    for k in ("front", "back", "left", "right")},
+            rest={k: bool(g["rest_" + k].get()) if "rest_" + k in g else False for k in ("front", "back")},
             vert="U" if g["vert"].get().startswith("U") else "C",
             win_type="U" if g["win_type"].get().startswith("U") else "C",
             extra_eave=g["extra_eave"].get(), gutter=g["gutter"].get(), carry=g["carry"].get(),

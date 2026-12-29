@@ -213,6 +213,16 @@ function fSel(key, label, opts) {
 function fChk(key, label) {
   return `<label class="chk"><input type="checkbox" data-k="${key}" ${S.fields[key] ? "checked" : ""}>${label}</label>`;
 }
+function restVis() {                      // "carries the truss" boxes only for a front or back brick wall
+  const box = $("#restBox"); if (!box) return;
+  const brick = k => String(S.fields["w_" + k] || "").startsWith("Existing");
+  let any = false;
+  for (const k of ["front", "back"]) {
+    const el = box.querySelector(`[data-k="rest_${k}"]`); if (!el) continue;
+    el.closest("label").classList.toggle("hide", !brick(k)); any = any || brick(k);
+  }
+  box.classList.toggle("hide", !any);
+}
 function buildRoom() {
   const W = D.wall_types;
   $("#tab-room").innerHTML = `${DESK ? "" : `<label class="chk minisw"><input type="checkbox" id="miniOn" ${SET.minis ? "checked" : ""}>Drawing at the top (follows the section you are in)</label><div class="cmini pinmini" data-mini="pin"></div>`}<div class="rin"><div class="rcol">
@@ -246,6 +256,7 @@ function buildRoom() {
   </div></div><div class="rcol">
   <div class="card" data-card="walls"><h3>Walls (front is the bottom of the plan)</h3>${MINI("walls")}
     ${fSel("w_front", "Front wall", W)}${fSel("w_back", "Back wall", W)}${fSel("w_left", "Left wall", W)}${fSel("w_right", "Right wall", W)}
+    <div id="restBox">${fChk("rest_front", "Front brick wall carries the truss (no columns)")}${fChk("rest_back", "Back brick wall carries the truss (no columns)")}<div class="hint">For an existing brick wall: the truss ends rest on the wall, so that side gets no columns. A corner column stays where a panel wall meets it.</div></div>
     ${fIn("bays", "Bay lengths along length", LEN, "Comma separated. Blank = equal bays of 15 ft or less")}
     ${fIn("parts", "Partition positions (ft)", LEN, "Distance from the left end. Comma separated. Blank = none")}
   </div>
@@ -277,8 +288,9 @@ function buildRoom() {
   }));
   $("#tab-room").querySelectorAll("[data-k]").forEach(el => {
     const ev = el.type === "checkbox" || el.tagName === "SELECT" ? "change" : "input";
-    el.addEventListener(ev, () => { S.fields[el.dataset.k] = el.type === "checkbox" ? el.checked : el.value; recalcSoon(); });
+    el.addEventListener(ev, () => { S.fields[el.dataset.k] = el.type === "checkbox" ? el.checked : el.value; restVis(); recalcSoon(); });
   });
+  restVis();
   $("#addDoor").onclick = () => { S.doors.push([...D.new_door]); drawOpenings(); recalcSoon(); };
   $("#addWin").onclick = () => { S.windows.push([...D.new_window]); drawOpenings(); recalcSoon(); };
   $("#clearAll").onclick = clearAll;
@@ -330,6 +342,7 @@ const FIELD_FOC = {
   purlin_type: T(3, "joint", null, "Purlin at the column joint"), purlin_ch: T(3, "joint", null, "Purlin at the column joint"),
   purlin_tube: T(1, null, null, "Roof framing"), purlin_mm: T(1, null, null, "Roof framing"),
   purlin: T(1, null, null, "Roof framing"), extra_eave: T(1, null, null, "Roof framing"),
+  rest_front: T(3, "section", null, "Cross section"), rest_back: T(3, "section", null, "Cross section"),
   bays: T(1, null, null, "Roof framing (columns)"), parts: T(0, "room", null, "Floor plan"),
 };
 for (const w of ["front", "back", "left", "right"])

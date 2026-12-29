@@ -47,6 +47,7 @@ def defaults():
              thick_p="", thick_r="", vert="C channel", win_type="C channel", truss_tube="Auto", truss_mm="Auto",
              purlin_tube="3x1.5", purlin_type="Tube", purlin_ch="3", col_mm="1.5", purlin_mm="1.5", brace_mm="1.5",
              w_front=E.WALL_TYPES[0], w_back=E.WALL_TYPES[0], w_left=E.WALL_TYPES[0], w_right=E.WALL_TYPES[0],
+             rest_front=False, rest_back=False,
              bays="14, 10, 10", parts="14", purlin="Full length", extra_eave=True, gutter=True, carry=True,
              margin="5%", spare="1")
     return json.dumps(dict(fields=f, doors=[list(d) for d in E.DEF_DOORS], windows=[list(w) for w in E.DEF_WINDOWS],
