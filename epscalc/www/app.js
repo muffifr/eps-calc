@@ -832,7 +832,7 @@ function drawPdf() {
   <div class="card"><h3>Prepared by and company (saved)</h3>${cf("prep_name", "Name")}${cf("prep_desig", "Designation")}${cf("prep_mob", "Mobile", "tel")}
     ${cf("phone", "Company phone", "tel")}${cf("email", "Company email", "email")}</div>
   </div>
-  <div class="btns"><button class="btn" id="savePdf">Save PDF</button><button class="btn alt" id="sharePdf">Share (WhatsApp…)</button></div>`;
+  <div class="btns"><button class="btn" id="viewPdf">Preview</button><button class="btn alt" id="savePdf">Save PDF</button><button class="btn alt" id="sharePdf">${DESK ? "Open (view / print)" : "Share (WhatsApp…)"}</button></div>`;
   const onQ = () => {
     $("#qpart").style.display = P.quote ? "" : "none";
     const r = room && P.room_line !== false && !mat;
@@ -858,6 +858,7 @@ function drawPdf() {
     [P.extra[i], P.extra[j]] = [P.extra[j], P.extra[i]]; xRedraw();
   });
   el.querySelectorAll("[data-xdel]").forEach(b => b.onclick = () => { P.extra.splice(+b.dataset.xdel, 1); xRedraw(); });
+  $("#viewPdf").onclick = () => makePdf("view");
   $("#savePdf").onclick = () => makePdf(false);
   $("#sharePdf").onclick = () => makePdf(true);
   onQ(); est();
@@ -867,11 +868,11 @@ function est() {
   const r = parseFloat((S.pdf.rate || "").replace(/,/g, "")) || C.quote.rate_num;
   const e = $("#p-est"); if (e) e.textContent = r ? Math.round(C.quote.area_num * r).toLocaleString("en-US") : "";
 }
-function makePdf(share) {
+function makePdf(share) {             // share: true = share / open, false = save, "view" = preview on screen first
   const P = S.pdf, cfg = store.quote_cfg, room = !!(R && R.ok);
   const pts = room ? R.points.map(([k, lab, , soff]) => [k, lab, !P.off[k], $(`[data-auto="${k}"]`).value, soff ? "" : cfg.spec[k] || ""]) : [];
   const name = (P.to.trim() ? P.to.trim().replace(/[\\/:*?"<>|]/g, "") + " - " : "") + (room ? R.name : "Quotation") + ".pdf";
-  sendFile(name, "application/pdf", () => {
+  const build = () => {
     let b64;
     try {
       b64 = API.make_pdf(JSON.stringify({ quote: P.quote, materials: room && P.materials, drawings: room && P.drawings, room_line: room && P.room_line !== false,
@@ -884,7 +885,63 @@ function makePdf(share) {
     }
     persist();
     return b64;
-  }, share);
+  };
+  if (share === "view") {
+    toast("Making the preview…", 1200);
+    setTimeout(() => { const b64 = build(); if (b64) previewPdf(name, b64); }, 30);
+    return;
+  }
+  sendFile(name, "application/pdf", build, share);
+}
+
+/* ---------- PDF preview on screen (pdf.js, loaded the first time it is needed) ---------- */
+let pdfjsReady = null;
+function loadPdfjs() {
+  if (!pdfjsReady) pdfjsReady = new Promise((ok, bad) => {
+    const sc = document.createElement("script"); sc.src = "pdfjs/pdf.min.js";
+    sc.onload = () => { pdfjsLib.GlobalWorkerOptions.workerSrc = "pdfjs/pdf.worker.min.js"; ok(pdfjsLib); };
+    sc.onerror = () => { pdfjsReady = null; bad(new Error("The preview viewer did not load.")); };
+    document.head.appendChild(sc);
+  });
+  return pdfjsReady;
+}
+function closePreview() { const v = $("#pview"); if (v) v.remove(); }
+async function previewPdf(name, b64) {
+  closePreview();
+  const v = document.createElement("div"); v.id = "pview";
+  v.innerHTML = `<div class="pvbar"><b>Preview</b><span id="pvInfo"></span><button class="x" id="pvX" title="Close">✕</button></div>
+    <div class="pvpages" id="pvPages"><div class="hint">Opening…</div></div>
+    <div class="btns pvbtns"><button class="btn" id="pvSave">${DESK ? "Save PDF…" : "Save PDF"}</button><button class="btn alt" id="pvShare">${DESK ? "Print" : "Share"}</button><button class="btn alt" id="pvClose">Close</button></div>`;
+  document.body.appendChild(v);
+  $("#pvX").onclick = $("#pvClose").onclick = closePreview;
+  $("#pvSave").onclick = () => { closePreview(); sendFile(name, "application/pdf", b64, false); };
+  $("#pvShare").onclick = () => { if (DESK) return printPdf(b64); closePreview(); sendFile(name, "application/pdf", b64, true); };
+  try {
+    const lib = await loadPdfjs();
+    const bin = atob(b64), u = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    const doc = await lib.getDocument({ data: u, isEvalSupported: false }).promise;
+    const box = $("#pvPages"); if (!box) return;
+    box.innerHTML = ""; $("#pvInfo").textContent = ` ${doc.numPages} page${doc.numPages > 1 ? "s" : ""}`;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    for (let n = 1; n <= doc.numPages; n++) {
+      if (!$("#pview")) return;                   // closed while drawing
+      const pg = await doc.getPage(n), w = Math.min(box.clientWidth - 16, 900);
+      const vp0 = pg.getViewport({ scale: 1 }), vp = pg.getViewport({ scale: w / vp0.width * dpr });
+      const c = document.createElement("canvas"); c.width = vp.width; c.height = vp.height;
+      c.style.width = w + "px"; c.style.height = (vp.height / dpr) + "px";
+      box.appendChild(c);
+      await pg.render({ canvasContext: c.getContext("2d"), viewport: vp }).promise;
+    }
+  } catch (e) {
+    const box = $("#pvPages"); if (box) box.innerHTML = `<div class="hint red">Could not show the preview (${esc(String(e.message || e))}). Save or share still work.</div>`;
+  }
+}
+function printPdf(b64) {                    // laptop: print straight from the preview
+  const f = document.createElement("iframe"); f.style.cssText = "position:fixed;width:0;height:0;border:0";
+  f.src = URL.createObjectURL(b64blob(b64, "application/pdf"));
+  f.onload = () => { try { f.contentWindow.print(); } catch (e) { deskFile("Quotation.pdf", "application/pdf", () => b64, true); } };
+  document.body.appendChild(f);
 }
 
 /* ---------- files: save, share, open ---------- */
@@ -1507,6 +1564,7 @@ if (DESK) {
 }
 
 window.onBack = () => {                  // phone back button: close a sheet first, then leave the app
+  if ($("#pview")) { closePreview(); return true; }
   if (!$("#sheet").classList.contains("hide")) { closeSheet(); return true; }
   if (window.API) persist();
   return false;

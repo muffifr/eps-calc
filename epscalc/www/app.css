@@ -379,3 +379,14 @@ html.dark .tm.new { background: #3a3315; border-color: #8a7330; }
 .desk #tab-quote #qitems > h3, .desk #tab-quote #qitems > .hint, .desk #tab-quote #qitems > .btns, .desk #tab-quote #qitems > .q,
 .desk #tab-quote #qitems > .miss { grid-column: 1 / -1; }
 html.dark #splash img { border-radius: 24px; }
+
+/* PDF preview */
+#pview { position: fixed; inset: 0; z-index: 45; background: #3a4350; display: flex; flex-direction: column; }
+#pview .pvbar { display: flex; align-items: center; gap: 6px; padding: 10px 12px; background: #1b5e86; color: #fff; }
+#pview .pvbar .x { margin-left: auto; background: none; border: 0; color: #fff; font-size: 20px; padding: 0 6px; }
+#pview .pvpages { flex: 1; overflow: auto; padding: 8px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+#pview .pvpages canvas { background: #fff; box-shadow: 0 2px 8px #0006; }
+#pview .pvpages .hint { color: #fff; }
+#pview .pvbtns { margin: 0; padding: 10px 12px 14px; background: #f2f5f9; }
+html.dark #pview { background: #0b0f14; }
+html.dark #pview .pvbtns { background: #12171d; }
