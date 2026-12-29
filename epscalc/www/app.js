@@ -68,15 +68,17 @@ function persistSoon() { clearTimeout(saveT); saveT = setTimeout(persist, 400); 
 async function start() {
   if (DESK) return startDesk();
   try {
+    const files = ["eps_room_calculator.py", "phone_api.py", "phone_canvas.py", "tkinter/__init__.py", "tkinter/ttk.py",
+                   "tkinter/filedialog.py", "tkinter/messagebox.py", "tkinter/font.py"];
+    const texts = Promise.all(files.map(f => fetch("py/" + f).then(r => r.text())));   // fetched while Python loads
     py = await loadPyodide({ indexURL: "pyodide/" });
     $("#splashMsg").textContent = "Loading the room calculator…";
     py.FS.mkdirTree("/home/pyodide/tkinter");
-    for (const f of ["eps_room_calculator.py", "phone_api.py", "phone_canvas.py", "tkinter/__init__.py", "tkinter/ttk.py",
-                     "tkinter/filedialog.py", "tkinter/messagebox.py", "tkinter/font.py"]) {
-      const txt = await (await fetch("py/" + f)).text();
-      py.FS.writeFile("/home/pyodide/" + f, txt);
-    }
+    const txt = await texts;
+    files.forEach((f, i) => py.FS.writeFile("/home/pyodide/" + f, txt[i]));
+    const key = await pycKey(txt), had = await pycRestore(key);
     API = py.pyimport("phone_api");
+    if (!had) setTimeout(() => pycSave(key), 3000);   // compiled files kept for the next start
     D = JSON.parse(API.defaults());
   } catch (e) {
     $("#splashMsg").innerHTML = "Could not start the calculator.<br><small>" + esc(e) +
@@ -84,6 +86,52 @@ async function start() {
     return;
   }
   opened();
+}
+/* Phone start: Python compiles the calculator files on every start (about a second on a phone). After the
+   first start the compiled files are kept (IndexedDB) and used again while the files are exactly the same:
+   the key is a hash of every file, so an update compiles once more and never runs old code. */
+const PYC_MODS = ["eps_room_calculator", "phone_api", "phone_canvas"];
+async function pycKey(texts) {
+  try {
+    const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(texts.join("\u0000")));
+    return [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, "0")).join("");
+  } catch (e) { return null; }
+}
+function pycDb() {
+  return new Promise((ok, bad) => {
+    const r = indexedDB.open("eps_pyc", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("c");
+    r.onsuccess = () => ok(r.result); r.onerror = () => bad(r.error);
+  });
+}
+async function pycRestore(key) {
+  if (!key) return false;
+  try {
+    const db = await pycDb();
+    const got = await new Promise(ok => { const q = db.transaction("c").objectStore("c").get("pyc"); q.onsuccess = () => ok(q.result); q.onerror = () => ok(null); });
+    if (!got || got.key !== key) return false;
+    const tag = py.runPython("import sys; sys.implementation.cache_tag");
+    if (got.tag !== tag) return false;
+    py.FS.mkdirTree("/home/pyodide/__pycache__");
+    for (const m of PYC_MODS) py.FS.writeFile(`/home/pyodide/__pycache__/${m}.${tag}.pyc`, got.files[m]);
+    return true;
+  } catch (e) { return false; }
+}
+async function pycSave(key) {
+  if (!key) return;
+  try {
+    py.runPython(`
+import py_compile, importlib.util
+for m in ${JSON.stringify(PYC_MODS)}:
+    src = "/home/pyodide/" + m + ".py"
+    py_compile.compile(src, cfile=importlib.util.cache_from_source(src), doraise=True,
+                       invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)
+`);
+    const tag = py.runPython("import sys; sys.implementation.cache_tag"), files = {};
+    for (const m of PYC_MODS) files[m] = py.FS.readFile(`/home/pyodide/__pycache__/${m}.${tag}.pyc`);
+    const db = await pycDb();
+    db.transaction("c", "readwrite").objectStore("c").put({ key, tag, files }, "pyc");
+  } catch (e) { }
 }
 function heartbeat() {          // every 30 s; every second while the program cannot be reached
   let lost = false;
